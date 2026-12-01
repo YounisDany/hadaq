@@ -9,12 +9,19 @@ import android.provider.ContactsContract
 import android.provider.Settings
 import android.telephony.SmsManager
 import android.view.KeyEvent
+import com.google.android.gms.common.api.ResolvableApiException
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.LocationSettingsRequest
+import com.google.android.gms.location.Priority
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
+    private var locationResult: MethodChannel.Result? = null
+    private val reqLocation = 7001
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -117,6 +124,20 @@ class MainActivity : FlutterActivity() {
                     result.success(byNumber ?: byName)
                 }
                 "a11yEnabled" -> result.success(isA11yEnabled())
+                "enableLocation" -> enableLocation(result)
+                "openA11yDetails" -> {
+                    // Straight to Hadaq's own switch where the phone supports it, else the list.
+                    val me = ComponentName(this, HadaqAccessibilityService::class.java).flattenToString()
+                    val details = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+                        .putExtra(Intent.EXTRA_COMPONENT_NAME, me)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try {
+                        startActivity(details)
+                    } catch (e: Exception) {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    result.success(true)
+                }
                 "openA11ySettings" -> {
                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     result.success(true)
@@ -167,6 +188,47 @@ class MainActivity : FlutterActivity() {
         packageManager.getPackageInfo(pkg, 0); true
     } catch (e: Exception) {
         false
+    }
+
+    /**
+     * Turns location on with Google's one-tap «Turn on location?» prompt (Android never
+     * lets an app switch it on silently). If Hadaq's accessibility service is on, it
+     * presses «OK» on that prompt for the user. Result: true once location is on.
+     */
+    private fun enableLocation(result: MethodChannel.Result) {
+        try {
+            val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000).build()
+            val settings = LocationSettingsRequest.Builder().addLocationRequest(req).setAlwaysShow(true).build()
+            LocationServices.getSettingsClient(this).checkLocationSettings(settings)
+                .addOnSuccessListener { result.success(true) }
+                .addOnFailureListener { e ->
+                    if (e is ResolvableApiException) {
+                        try {
+                            locationResult = result
+                            HadaqAccessibilityService.armLocationPrompt()
+                            e.startResolutionForResult(this, reqLocation)
+                        } catch (x: Exception) {
+                            locationResult = null
+                            result.success(false)
+                        }
+                    } else {
+                        result.success(false)
+                    }
+                }
+        } catch (e: Exception) {
+            // No Google Play services: the system's location page instead.
+            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            result.success(false)
+        }
+    }
+
+    @Deprecated("Needed for the location prompt's result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == reqLocation) {
+            locationResult?.success(resultCode == RESULT_OK)
+            locationResult = null
+        }
     }
 
     private fun isA11yEnabled(): Boolean {

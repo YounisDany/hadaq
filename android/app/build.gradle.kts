@@ -75,3 +75,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Google's one-tap «Turn on location?» prompt (MainActivity.enableLocation).
+    implementation("com.google.android.gms:play-services-location:21.3.0")
+}

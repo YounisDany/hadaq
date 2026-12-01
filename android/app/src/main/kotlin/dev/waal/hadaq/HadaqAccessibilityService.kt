@@ -23,6 +23,13 @@ class HadaqAccessibilityService : AccessibilityService() {
         @Volatile var instance: HadaqAccessibilityService? = null
         private val SEND_IDS = listOf("com.whatsapp:id/send", "com.whatsapp.w4b:id/send")
         private val SEND_LABELS = listOf("Send", "إرسال", "ارسال")
+
+        /** Set for a few seconds right after the user said «نعم» to turning location on. */
+        @Volatile var locationArmedUntil: Long = 0L
+        fun armLocationPrompt() {
+            locationArmedUntil = System.currentTimeMillis() + 8000
+        }
+        private val OK_LABELS = listOf("موافق", "حسنًا", "حسنا", "تشغيل", "OK", "Ok", "Turn on")
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -39,6 +46,11 @@ class HadaqAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Google's «Turn on location?» prompt, only right after the user agreed by voice.
+        if (System.currentTimeMillis() < locationArmedUntil && event?.packageName?.toString() == "com.google.android.gms") {
+            pressLocationOk()
+            return
+        }
         if (System.currentTimeMillis() > armedUntil) return
         val pkg = event?.packageName?.toString() ?: return
         if (pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b") return
@@ -64,6 +76,16 @@ class HadaqAccessibilityService : AccessibilityService() {
             back.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             startActivity(back)
         }, 900)
+    }
+
+    private fun pressLocationOk() {
+        val root = rootInActiveWindow ?: return
+        val ok = root.findAccessibilityNodeInfosByViewId("android:id/button1")?.firstOrNull()
+            ?: OK_LABELS.firstNotNullOfOrNull { label ->
+                root.findAccessibilityNodeInfosByText(label)?.firstOrNull { it.isClickable && it.text?.toString()?.trim() == label }
+            }
+            ?: return
+        if (ok.performAction(AccessibilityNodeInfo.ACTION_CLICK)) locationArmedUntil = 0L
     }
 
     private fun findSend(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {

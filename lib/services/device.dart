@@ -109,6 +109,24 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  /// Opens Hadaq's own switch in Accessibility settings (or the list on older phones).
+  static Future<void> openAccessibilityDetails() async {
+    try {
+      await _ch.invokeMethod('openA11yDetails');
+    } catch (_) {
+      await openAccessibilitySettings();
+    }
+  }
+
+  /// Google's one-tap «Turn on location?» prompt. true once location is on.
+  static Future<bool> enableLocation() async {
+    try {
+      return await _ch.invokeMethod<bool>('enableLocation') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// The contact's exact WhatsApp number (international digits) as WhatsApp
   /// registered it in the phonebook, or null if they have no WhatsApp.
   static Future<String?> whatsappNumberFor(String name, String number) async {
