@@ -155,7 +155,8 @@ class HadaqController extends ChangeNotifier {
     // GPT voice for replies (streamed from the server); the phone's voice otherwise.
     if (cfg.ttsEngine == 'openai' && backend.enabled && !kIsWeb) {
       final id = await backend.id();
-      voice.cloudUrl = (t) => '${BackendService.baseUrl}/api/tts.mp3?d=$id&t=${Uri.encodeQueryComponent(t)}';
+      voice.cloudUrl = (t) => '${BackendService.baseUrl}/api/tts.mp3?d=$id&t=${Uri.encodeQueryComponent(t)}'
+          '${voice.lang.isEmpty ? '' : '&l=${voice.lang}'}';
     }
     if (cfg.forceUpdate) return _showForceUpdate();
     if (demoMode) {
@@ -475,6 +476,7 @@ class HadaqController extends ChangeNotifier {
       return await _say(_weakNetFail, phase: Phase.answer);
     }
     fx.stopThinking();
+    if (r.lang != null) voice.lang = r.lang!; // reply (and what follows) in the user's dialect
     final a = r.action;
     if (a != null) {
       debugPrint('[hadaq] assistant action: $a');
@@ -568,6 +570,7 @@ class HadaqController extends ChangeNotifier {
     try {
       final r = await _net(assistant.ask(text, imageJpeg: img, history: _history), limit: const Duration(seconds: 25));
       _remember(text, r.answer);
+      if (r.lang != null) voice.lang = r.lang!;
       objectLabel = r.label;
       if (r.suggestions.isNotEmpty) _pending = _Pending('followup', r.suggestions.first);
       await _reply(r, phase: Phase.camera);

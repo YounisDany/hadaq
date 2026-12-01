@@ -107,7 +107,8 @@ class IntentClassifier {
   IntentClassifier({this.savedPlaceNames = const []});
 
   /// «نعم» heard by a recogniser that slipped into another language: «Nam», «Naam», «Ναι», «yes».
-  static final _foreignYes = RegExp(r"^(nam|naam|na'am|naem|nem|ναι|yes|yeah|yep|ok|okay)$", caseSensitive: false);
+  static final _foreignYes = RegExp(r"^(nam|naam|na'am|naem|nem|ναι|yes|yeah|yep|ok|okay|sure)$", caseSensitive: false);
+  static final _foreignNo = RegExp(r'^(no|nope|nah|la|laa|όχι)$', caseSensitive: false);
 
   /// Rewrites polite / verbal-noun phrasings into the plain imperative the rules
   /// below understand: «قم بالاتصال بأحمد» → «اتصل باحمد»، «هل يمكنك فتح وصلني» →
@@ -142,6 +143,9 @@ class IntentClassifier {
     // Drop the wake phrase ("يا حدق، ...") so it doesn't affect matching.
     if (_foreignYes.hasMatch(raw.trim().replaceAll(RegExp(r'[.!?؟,،]'), '').trim())) {
       return Intent(IntentType.yes, text: raw);
+    }
+    if (_foreignNo.hasMatch(raw.trim().replaceAll(RegExp(r'[.!?؟,،]'), '').trim())) {
+      return Intent(IntentType.no, text: raw);
     }
     final t = canonical(normalizeAr(raw).replaceFirst(RegExp(r'^(يا )?حدق\s*'), ''));
     if (t.isEmpty) return Intent(IntentType.unclear, confidence: 0, text: raw);

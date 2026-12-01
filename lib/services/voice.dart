@@ -49,6 +49,7 @@ class VoiceService {
     final lang = langs.firstWhere((l) => l.toLowerCase().replaceAll('_', '-').startsWith('ar-sa'),
         orElse: () => langs.firstWhere((l) => l.toLowerCase().startsWith('ar'), orElse: () => 'ar-SA'));
     final res = await _tts.setLanguage(lang);
+    _arLang = lang;
     if (!kIsWeb) await _pickLocalArabicVoice();
     debugPrint('[hadaq] tts engine=$engine lang=$lang setLanguage=$res arabicVoice=$hasArabicVoice');
     await applySettings(rateMultiplier: rateMultiplier, volume: volume);
@@ -117,6 +118,27 @@ class VoiceService {
   /// When set, replies are spoken with the GPT voice streamed from the server
   /// (returns the stream URL for a text). Null = the phone's own voice.
   String Function(String text)? cloudUrl;
+
+  /// Language/dialect of the current conversation as the assistant detected it
+  /// («ar-EG», «en»…). The GPT voice speaks with that accent.
+  String lang = '';
+  String _arLang = 'ar-SA';
+  bool _deviceEnglish = false;
+
+  /// The phone's own voice: English text gets an English voice, Arabic an Arabic one.
+  Future<void> _deviceSpeak(String text) async {
+    final latin = RegExp('[A-Za-z]').allMatches(text).length;
+    final arabic = RegExp('[؀-ۿ]').allMatches(text).length;
+    final english = latin > arabic;
+    if (english != _deviceEnglish) {
+      _deviceEnglish = english;
+      try {
+        await _tts.setLanguage(english ? 'en-US' : _arLang);
+        if (!english && !kIsWeb) await _pickLocalArabicVoice();
+      } catch (_) {}
+    }
+    await _tts.speak(text);
+  }
   final AudioPlayer _cloud = AudioPlayer();
   double _rate = 1.0;
   int _cloudFailures = 0;
@@ -130,7 +152,7 @@ class VoiceService {
     speaking = true;
     try {
       if (!local && cloudUrl != null && _cloudFailures < 3 && await _speakCloud(text)) return;
-      await _tts.speak(text);
+      await _deviceSpeak(text);
     } finally {
       speaking = false;
     }

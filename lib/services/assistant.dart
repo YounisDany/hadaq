@@ -17,7 +17,9 @@ class AssistantReply {
   /// What the app should DO for a request its rules didn't catch:
   /// {"type": "call", "who": "…"}، {"type": "message", …}، {"type": "camera", …}…
   final Map<String, dynamic>? action;
-  const AssistantReply(this.answer, {this.label, this.suggestions = const [], this.action});
+  /// Language/dialect the assistant answered in («ar-EG», «en»…), for the voice's accent.
+  final String? lang;
+  const AssistantReply(this.answer, {this.label, this.suggestions = const [], this.action, this.lang});
 }
 
 /// The smart assistant (scene description, OCR, open questions) via the Gemini API.
@@ -145,6 +147,7 @@ class AssistantService {
         (m['answer'] as String? ?? '').trim(),
         label: (label == null || label.isEmpty) ? null : label,
         suggestions: ((m['suggestions'] as List?) ?? []).map((e) => '$e').take(3).toList(),
+        lang: m['lang'] is String && RegExp(r'^[a-z]{2}(-[A-Z]{2,4})?$').hasMatch(m['lang'] as String) ? m['lang'] as String : null,
         action: m['action'] is Map && (m['action'] as Map)['type'] is String && (m['action'] as Map)['type'] != 'none'
             ? Map<String, dynamic>.from(m['action'] as Map)
             : null,

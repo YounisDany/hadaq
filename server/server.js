@@ -81,6 +81,7 @@ const DEFAULT_SETTINGS = {
   // Arabic dialects) or 'device' (the phone's own recogniser).
   stt_engine: 'openai',
   stt_model: 'gpt-4o-transcribe',
+  stt_language: 'auto', // 'auto' = detect (reply in the user's language); or 'ar' to force Arabic
   // Text-to-speech: 'openai' (GPT voice, generated on the server) or 'device' (the phone's voice).
   tts_engine: 'openai',
   tts_model: 'gpt-4o-mini-tts',
@@ -389,6 +390,40 @@ const ACTIONS_PROMPT = `
 أضف إلى JSON الحقل "action": {"type": "...", ...}. عند وجود فعل اجعل answer جملة قصيرة جدًا.
 ما لا يستطيعه التطبيق بعد: التذكيرات والمنبهات والمواعيد وجدولة المهام. إن طُلبت فقل بصراحة إنها غير متاحة بعد، ولا تعد أبدًا بتذكير.`;
 
+/**
+ * Reply in the user's own language and dialect. Kept in code (not the editable
+ * prompt) because the app reads "lang" to give the voice the same accent.
+ */
+const LANG_PROMPT = `
+اللغة واللهجة: اكتشف لغة المستخدم ولهجته من كلامه في هذا السؤال، وأجب في answer بنفس اللغة ونفس اللهجة تمامًا:
+المصري بالمصرية، والسعودي بالسعودية، والشامي بالشامية، والعراقي بالعراقية، والخليجي بالخليجية، والمغربي بالمغربية، واليمني باليمنية، والسوداني بالسودانية، ومن يتكلم بالإنجليزية فبالإنجليزية الأمريكية، وأي لغة أخرى بنفسها.
+أضف إلى JSON الحقل "lang" برمز ما استخدمته: ar-SA أو ar-EG أو ar-LEV أو ar-IQ أو ar-GULF أو ar-MA أو ar-YE أو ar-SD أو ar (فصحى) أو en أو رمز اللغة المكوّن من حرفين.
+إن كان الكلام قصيرًا جدًا أو لا تتضح لهجته، فاستمر على لهجة المحادثة السابقة، وإلا فالسعودية ar-SA.
+IMPORTANT: the instructions above are written in Arabic, but if the user's message is in English, the "answer" MUST be written in English (lang "en"). If it is in any other language, answer in that language. Never translate the user's language into Arabic.`;
+
+/** Voice accent for a reply: the dialect or language the assistant answered in. */
+const DIALECTS = {
+  'ar-SA': 'السعودية', 'ar-GULF': 'الخليجية', 'ar-EG': 'المصرية', 'ar-LEV': 'الشامية', 'ar-IQ': 'العراقية',
+  'ar-MA': 'المغربية', 'ar-YE': 'اليمنية', 'ar-SD': 'السودانية', 'ar-LY': 'الليبية', 'ar-TN': 'التونسية', 'ar-DZ': 'الجزائرية',
+};
+const LANG_NAMES = {
+  en: 'natural, clear American English', fr: 'French', es: 'Spanish', de: 'German', tr: 'Turkish', ur: 'Urdu',
+  hi: 'Hindi', bn: 'Bengali', fa: 'Persian', id: 'Indonesian', ms: 'Malay', tl: 'Filipino', ru: 'Russian', zh: 'Mandarin Chinese',
+};
+function ttsInstructions(lang, base, text) {
+  const latin = (text.match(/[a-z]/gi) || []).length;
+  const arabic = (text.match(/[\u0600-\u06FF]/g) || []).length;
+  let l = /^[a-z]{2}(-[A-Z]{2,4})?$/.test(lang || '') ? lang : '';
+  // The text itself decides the script: an Arabic sentence is never read with an English accent.
+  if (arabic > latin && l && !l.startsWith('ar')) l = '';
+  if (latin > arabic && (!l || l.startsWith('ar'))) l = 'en';
+  if (!l || l === 'ar-SA') return base;
+  if (l === 'ar') return 'تحدّث بالعربية الفصحى المبسطة بنطق واضح، بنبرة دافئة وهادئة، وبسرعة طبيعية مريحة. أنت مساعد صوتي لشخص كفيف.';
+  if (DIALECTS[l]) return `تحدّث باللهجة ${DIALECTS[l]} بنطق واضح وطبيعي، بنبرة دافئة وهادئة، وبسرعة طبيعية مريحة. أنت مساعد صوتي لشخص كفيف.`;
+  const name = LANG_NAMES[l.split('-')[0]];
+  return `Speak ${name ? `in ${name}` : 'in the same language as the text'}, clearly, warmly and calmly, at a natural comfortable pace. You are a voice assistant for a blind person.`;
+}
+
 /** AI proxy: the Gemini key never leaves the server. */
 app.post('/api/ai/ask', async (req, res) => {
   const b = req.body || {};
@@ -407,7 +442,8 @@ app.post('/api/ai/ask', async (req, res) => {
   const key = getSecret(PROVIDERS[provider].keyName);
   if (!key) return res.status(503).json({ error: 'no_key' });
 
-  const system = s.ai_system_prompt + (b.actions && !vision ? ACTIONS_PROMPT : '') +
+  // Language rule LAST so it wins over the Arabic wording of the prompts above it.
+  const system = s.ai_system_prompt + (b.actions && !vision ? ACTIONS_PROMPT : '') + LANG_PROMPT +
     (b.user_context ? `
 
 معلومات عن المستخدم (من ذاكرته): ${String(b.user_context).slice(0, 500)}` : '');
@@ -445,7 +481,8 @@ app.post('/api/stt', async (req, res) => {
   const form = new FormData();
   form.append('file', new Blob([audio], { type: 'audio/mp4' }), 'speech.m4a');
   form.append('model', s.stt_model || 'gpt-4o-mini-transcribe');
-  form.append('language', 'ar');
+  // 'auto' lets the model detect the language (English stays English); a code forces it.
+  if (s.stt_language && s.stt_language !== 'auto') form.append('language', s.stt_language);
   // No vocabulary prompt: on unclear/silent audio the model tends to echo the prompt
   // back as if it had been said (tested), which would trigger commands nobody gave.
   form.append('response_format', 'json');
@@ -461,10 +498,13 @@ app.post('/api/stt', async (req, res) => {
     let text = String(j.text || '').trim();
     // Guard against the known hallucinations on non-speech audio.
     if (/^(ترجمة|اشترك|شكرا للمشاهدة|subtitles|thank you)/i.test(text) || text.length > 400) text = '';
-    // Now and then the model writes Arabic speech in Latin/Greek letters («Nam», «Ναι»):
-    // ask once more for Arabic script (only when there was real speech).
-    const foreign = (text.match(/[a-zͰ-Ͽ]/gi) || []).length;
-    if (foreign > 1 && foreign > text.replace(/\s/g, '').length / 2) {
+    // Short Arabic speech sometimes comes back in Latin/Greek letters («Nam.», «Ναι»).
+    // Real English keeps its words; Latin text with no English words is romanized
+    // Arabic, so ask once more for Arabic script.
+    const letters = text.replace(/[^\p{L}]/gu, '');
+    const nonArabic = (text.match(/[a-z\u0370-\u03ff]/gi) || []).length;
+    const english = /\b(i|you|he|she|we|they|it|is|are|am|was|the|a|an|to|of|in|on|at|for|my|me|your|what|where|when|how|who|why|can|could|please|call|send|open|find|help|want|need|show|take|tell|read|yes|no|ok|okay|hello|hi|thanks|thank|this|that|near|nearest|go|get|do|does|have|has)\b/i.test(text);
+    if (letters.length > 1 && nonArabic > letters.length / 2 && !english) {
       const f2 = new FormData();
       f2.append('file', new Blob([audio], { type: 'audio/mp4' }), 'speech.m4a');
       f2.append('model', s.stt_model || 'gpt-4o-mini-transcribe');
@@ -516,7 +556,7 @@ async function ttsHandler(req, res) {
   if (!key) return res.status(503).json({ error: 'no_key' });
   const text = String(src.t || src.text || '').trim().slice(0, 1200);
   if (!text) return res.status(400).json({ error: 'empty' });
-  return sendTts(res, key, text);
+  return sendTts(res, key, text, String(src.l || ''));
 }
 
 /** Speech-quality mono MP3 (40 kbps) next to the cached original; made once, on first use. */
@@ -530,9 +570,10 @@ function compressedTts(file) {
 }
 
 /** Streams the GPT voice for [text] (disk-cached by text + voice settings). */
-async function sendTts(res, key, text) {
+async function sendTts(res, key, text, lang = '') {
   const s = getSettings();
-  const hash = crypto.createHash('sha256').update(`${s.tts_model}|${s.tts_voice}|${s.tts_instructions}|${text}`).digest('hex');
+  const instructions = ttsInstructions(lang, s.tts_instructions, text);
+  const hash = crypto.createHash('sha256').update(`${s.tts_model}|${s.tts_voice}|${instructions}|${text}`).digest('hex');
   const file = path.join(ttsDir, `${hash}.mp3`);
   if (fs.existsSync(file)) {
     const t = new Date();
@@ -546,7 +587,7 @@ async function sendTts(res, key, text) {
     const r = await fetch('https://api.openai.com/v1/audio/speech', {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: s.tts_model, voice: s.tts_voice, input: text, instructions: s.tts_instructions, response_format: 'mp3' }),
+      body: JSON.stringify({ model: s.tts_model, voice: s.tts_voice, input: text, instructions, response_format: 'mp3' }),
     });
     if (!r.ok || !r.body) {
       const j = await r.json().catch(() => ({}));
