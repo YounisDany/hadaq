@@ -86,4 +86,11 @@ void main() {
     expect(PhoneService.sameSound('خالد', 'khaled'), isTrue);
     expect(PhoneService.sameSound('هادي', 'hamad'), isFalse);
   });
+
+  test('filler words after a place are not part of its name', () {
+    expect(k('أريد أن أذهب إلى أقرب سوبرماركت لدي.').arg, 'سوبرماركت');
+    expect(k('وين أقرب صيدلية عندي').arg, 'صيدلية');
+    expect(k('ابي اقرب مطعم قريب مني الحين').arg, 'مطعم');
+    expect(k('خذني لأقرب مسجد حولي لو سمحت').arg, 'مسجد');
+  });
 }

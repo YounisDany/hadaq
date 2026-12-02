@@ -332,10 +332,13 @@ class IntentClassifier {
     final place = RegExp('(?:اقرب|ابحث عن|دور لي|دورلي|دور علي|حدد(?: لي)? (?:موقع|مكان)|حددلي (?:موقع|مكان)|^موقع|وين(?= (?:محل|مطعم|صيدليه|مستشفي|مسجد|بقاله|تموينات|سوبرماركت|مخبز|مخابز|بنك|صراف|كافيه|مقهي))|$goVerbs(?: (?:الي|ل|علي|عند))?(?: اقرب)?)\\s+(.+)\$')
         .firstMatch(t);
     if (place != null) {
-      var q = place.group(1)!
-          .replaceAll(RegExp(r'\s+(?:و?كم يبعد(?: عني)?|و?كم تبعد(?: عني)?|مني|لي|من هنا|هنا|قريب(?: مني)?|يا حدق)$'), '')
-          .replaceAll(RegExp(r'^(?:الي|ل|علي) '), '')
-          .trim();
+      // Drop trailing fillers, possibly several («سوبرماركت قريب مني الحين»): «لدي»، «عندي»…
+      var q = place.group(1)!;
+      final filler = RegExp(r'\s+(?:و?كم يبعد(?: عني)?|و?كم تبعد(?: عني)?|مني|لي|لدي|عندي|حولي|حوالي|جنبي|من هنا|هنا|قريب(?: مني| من هنا)?|بالقرب مني|بالقرب|من موقعي|من مكاني|الحين|الان|لو سمحت|من فضلك|يا حدق)$');
+      for (var i = 0; i < 3; i++) {
+        q = q.replaceAll(filler, '');
+      }
+      q = q.replaceAll(RegExp(r'^(?:الي|ل|علي) '), '').replaceAll(RegExp(r'^(?:ل|ال)?اقرب '), '').trim();
       if (q.isNotEmpty && !RegExp(r'^(الارشاد|التوجيه)$').hasMatch(q)) {
         return Intent(wantsToGo ? IntentType.startGuidance : IntentType.nearby, text: raw, arg: _originalSlice(raw, q));
       }

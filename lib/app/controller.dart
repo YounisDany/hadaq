@@ -1490,14 +1490,23 @@ class HadaqController extends ChangeNotifier {
         _busy = wasBusy;
       }
     }
-    if (a == null) return; // skipped: ask again next time
-    if (SetupAnswers.isYes(a)) {
-      await sync.setConsent(true);
+    // Asked once only. Anything but a clear «نعم» (silence, «لا», or the user simply
+    // asking their question) means no sharing; «شارك بياناتي» turns it on later.
+    // Saving never blocks the app (the server call runs in the background).
+    if (a != null && (SetupAnswers.isYes(a) || IntentClassifier().classify(a).type == IntentType.yes)) {
+      unawaited(sync.setConsent(true));
       await voice.speak('شكرًا لك.');
       unawaited(_pingLocation());
-    } else if (SetupAnswers.isNo(a)) {
-      await sync.setConsent(false);
+      return;
+    }
+    unawaited(sync.setConsent(false));
+    if (a != null && SetupAnswers.isNo(a)) {
       await voice.speak('حسنًا، لن أشارك شيئًا من بياناتك.');
+      return;
+    }
+    // They asked for something else instead of answering: do it, don't drop it.
+    if (a != null && step == null && normalizeAr(a).split(' ').length >= 2) {
+      unawaited(Future.microtask(() => handle(a!)));
     }
   }
 
