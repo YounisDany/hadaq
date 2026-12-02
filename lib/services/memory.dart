@@ -33,6 +33,7 @@ class MemoryData {
   bool strongVibration;
   bool onboarded; // finished the first-launch voice setup
   bool? shareData; // consent to share data with the Hadaq team (null = not asked yet)
+  List<String> setupDone; // setup steps already answered, so an interrupted setup resumes
   String? name;
   List<Person> people;
   List<Place> places;
@@ -46,7 +47,9 @@ class MemoryData {
     this.name,
     List<Person>? people,
     List<Place>? places,
+    List<String>? setupDone,
   })  : people = people ?? [],
+        setupDone = setupDone ?? [],
         places = places ?? [];
 
   Map<String, dynamic> toJson() => {
@@ -55,6 +58,7 @@ class MemoryData {
         'strongVibration': strongVibration,
         'onboarded': onboarded,
         'shareData': shareData,
+        'setupDone': setupDone,
         'name': name,
         'people': people.map((p) => p.toJson()).toList(),
         'places': places.map((p) => p.toJson()).toList(),
@@ -66,6 +70,7 @@ class MemoryData {
         strongVibration: j['strongVibration'] as bool? ?? false,
         onboarded: j['onboarded'] as bool? ?? false,
         shareData: j['shareData'] as bool?,
+        setupDone: ((j['setupDone'] as List?) ?? []).map((e) => e.toString()).toList(),
         name: j['name'] as String?,
         people: ((j['people'] as List?) ?? [])
             .map((e) => Person.fromJson(Map<String, dynamic>.from(e as Map)))

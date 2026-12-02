@@ -416,6 +416,7 @@ class HadaqController extends ChangeNotifier {
       case IntentType.call:
         return _call(intent.arg ?? '', service: intent.options.firstOrNull);
       case IntentType.setup:
+        await memory.update((d) => d.setupDone.clear());
         return runSetup();
       case IntentType.message:
         return _message(intent.arg ?? '', intent.options.isNotEmpty ? intent.options.first : 'whatsapp',
@@ -1287,43 +1288,54 @@ class HadaqController extends ChangeNotifier {
     inSetup = true;
     _busy = true;
     try {
+      // Every answered step is saved at once, so if the user leaves midway (or the
+      // app is closed) the next launch greets them by name and carries on from
+      // where they stopped instead of asking everything again.
+      bool done(String s) => memory.data.setupDone.contains(s);
+      Future<void> mark(String s) => memory.update((d) {
+            if (!d.setupDone.contains(s)) d.setupDone.add(s);
+          });
+      final known = memory.data.name;
+
       // 1) Welcome + permissions.
       _setupShow(1, 'أهلًا بك في حَدَق');
-      await voice.speak('أهلًا بك في حَدَق. أسئلة قصيرة لأتعرف عليك، ولتجاوز أي سؤال قل: تخطَّ.');
-      await _setupPermissions();
+      if (memory.data.setupDone.isEmpty) {
+        await voice.speak('أهلًا بك في حَدَق. أسئلة قصيرة لأتعرف عليك، ولتجاوز أي سؤال قل: تخطَّ.');
+      } else {
+        await voice.speak('أهلًا بعودتك${known != null ? ' يا $known' : ''}. نكمل الإعداد من حيث توقفنا.');
+      }
+      if (!done('permissions')) {
+        await _setupPermissions();
+        await mark('permissions');
+      }
 
       // 2) Consent to share data with the Hadaq team.
-      await _askConsent(step: 2);
+      if (memory.data.shareData == null) await _askConsent(step: 2);
 
-      // 2) Name.
-      final nameAns = await _ask(3, 'بماذا تحب أن أناديك؟');
-      final name = nameAns == null ? null : SetupAnswers.name(nameAns);
-      if (name != null) {
-        await memory.update((d) => d.name = name);
-        await voice.speak('أهلًا يا $name.');
-      }
-
-      // 3) Voice speed.
-      var q = 'سرعة كلامي مناسبة؟ قل: مناسبة، أو أبطأ، أو أسرع.';
-      for (var i = 0; i < 4; i++) {
-        final a = await _ask(4, q);
-        final sp = a == null ? 'ok' : SetupAnswers.speed(a);
-        if (sp == 'ok') break;
-        if (sp == null) {
-          q = 'لم أفهم. قل: مناسبة، أو: أبطأ، أو: أسرع.';
-          continue;
+      // 3) Name.
+      if (!done('name')) {
+        final nameAns = await _ask(3, 'بماذا تحب أن أناديك؟');
+        final name = nameAns == null ? null : SetupAnswers.name(nameAns);
+        if (name != null) {
+          await memory.update((d) => d.name = name);
+          await voice.speak('أهلًا يا $name.');
         }
-        await memory.update((d) => d.speechRate =
-            (sp == 'slower' ? d.speechRate * 0.8 : d.speechRate * 1.25).clamp(0.5, 2.0).toDouble());
-        await _applyVoiceSettings();
-        q = 'وهكذا؟';
+        await mark('name');
       }
 
-      // 4) Emergency contacts.
-      await _setupContacts();
+      // 4) Voice speed.
+      if (!done('speed')) await _setupSpeed();
 
-      // 5) Home.
-      final homeAns = await _ask(6, 'هل أنت في بيتك الآن؟');
+      // 5) Emergency contacts.
+      if (!done('contacts')) {
+        await _setupContacts();
+        await mark('contacts');
+      }
+
+      // 6) Home.
+      final homeAns = done('home') || memory.data.places.any((p) => p.name == 'البيت')
+          ? null
+          : await _ask(6, 'هل أنت في بيتك الآن؟');
       if (homeAns != null && SetupAnswers.isYes(homeAns)) {
         _setupShow(6, 'أحدد موقع البيت…');
         final pos = await location.current(wait: const Duration(seconds: 12), goodMeters: 15);
@@ -1366,6 +1378,26 @@ class HadaqController extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  Future<void> _setupSpeed() async {
+    var q = 'سرعة كلامي مناسبة؟ قل: مناسبة، أو أبطأ، أو أسرع.';
+    for (var i = 0; i < 4; i++) {
+      final a = await _ask(4, q);
+      final sp = a == null ? 'ok' : SetupAnswers.speed(a);
+      if (sp == 'ok') break;
+      if (sp == null) {
+        q = 'لم أفهم. قل: مناسبة، أو: أبطأ، أو: أسرع.';
+        continue;
+      }
+      await memory.update((d) => d.speechRate =
+          (sp == 'slower' ? d.speechRate * 0.8 : d.speechRate * 1.25).clamp(0.5, 2.0).toDouble());
+      await _applyVoiceSettings();
+      q = 'وهكذا؟';
+    }
+    await memory.update((d) {
+      if (!d.setupDone.contains('speed')) d.setupDone.add('speed');
+    });
   }
 
   void _setupShow(int step, String question) {
