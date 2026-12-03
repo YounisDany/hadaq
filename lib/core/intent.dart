@@ -315,7 +315,7 @@ class IntentClassifier {
       return Intent(IntentType.walkAnyway, text: raw);
     }
 
-    const goVerbs = r'(?:خذني|خدني|وديني|ودني|وصلني|اوصلني|دلني|وجهني|ارشدني|ابي اروح|ابغي اروح|اريد الذهاب|اريد ان اذهب|ابي اروح)';
+    const goVerbs = r'(?:خذني|خدني|وديني|ودني|وصلني|اوصلني|دلني|وجهني|ارشدني|ابي اروح|ابغي اروح|ابغا اروح|ودي اروح|بروح|اريد الذهاب|اريد ان اذهب|ابي اطلع|ابغي اطلع|اروح|اطلع مشوار|اطلع برا|اطلع بره)';
     final wantsToGo = RegExp('(^| )$goVerbs').hasMatch(t);
 
     // Saved places: «أين البيت؟» / «خذني إلى البيت».
@@ -339,11 +339,11 @@ class IntentClassifier {
         q = q.replaceAll(filler, '');
       }
       q = q.replaceAll(RegExp(r'^(?:الي|ل|علي) '), '').replaceAll(RegExp(r'^(?:ل|ال)?اقرب '), '').trim();
-      if (q.isNotEmpty && !RegExp(r'^(الارشاد|التوجيه)$').hasMatch(q)) {
+      if (q.isNotEmpty && !RegExp(r'^(الارشاد|التوجيه|مكان|مشوار|برا|بره)$').hasMatch(q)) {
         return Intent(wantsToGo ? IntentType.startGuidance : IntentType.nearby, text: raw, arg: _originalSlice(raw, q));
       }
     }
-    if (hasAny(t, ['ابدا الارشاد', 'ابدا التوجيه']) || RegExp('^$goVerbs\$').hasMatch(t)) {
+    if (hasAny(t, ['ابدا الارشاد', 'ابدا التوجيه']) || RegExp('^$goVerbs(?: (?:الي )?(?:مكان|مشوار|برا|بره))?\$').hasMatch(t)) {
       return Intent(IntentType.startGuidance, text: raw);
     }
 

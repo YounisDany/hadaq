@@ -93,4 +93,13 @@ void main() {
     expect(k('ابي اقرب مطعم قريب مني الحين').arg, 'مطعم');
     expect(k('خذني لأقرب مسجد حولي لو سمحت').arg, 'مسجد');
   });
+
+  test('wanting to go without a destination asks «إلى أين؟»', () {
+    for (final s in ['وجهني', 'ابي اروح مكان', 'أبغى أطلع مشوار', 'ابدأ الإرشاد']) {
+      final i = k(s);
+      expect(i.type, IntentType.startGuidance, reason: s);
+      expect(i.arg, isNull, reason: s);
+    }
+    expect(k('خذني الى أقرب صيدلية لو سمحت').arg, 'صيدلية');
+  });
 }

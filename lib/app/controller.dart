@@ -136,7 +136,7 @@ class HadaqController extends ChangeNotifier {
       if (d == null) return;
       fx.cue(ok ? Cue.saved : Cue.error);
       if (ok) {
-        _offerFinish('أرسلت رسالتك إلى ${d.name} على واتساب.');
+        _afterMessage('أرسلت رسالتك إلى ${d.name} على واتساب.', d.channel);
       } else {
         _say('لم أتمكن من ضغط زر الإرسال. الرسالة مكتوبة في واتساب، اضغط إرسال.', phase: Phase.answer);
       }
@@ -173,8 +173,7 @@ class HadaqController extends ChangeNotifier {
       return;
     }
     if (memory.data.shareData == null && backend.enabled) await _askConsent();
-    final hint = memoryCount == 0 ? 'المس الشاشة وتحدّث.' : '';
-    await _say('$greeting. كيف أساعدك؟ $hint', phase: Phase.idle, show: false);
+    await _say('$greeting. كيف أساعدك؟ للمساعدة انقر في أي مكان، أو ارفع زر الصوت.', phase: Phase.idle, show: false);
     if (cfg.maintenance && cfg.maintenanceMessage.isNotEmpty) await voice.speak(cfg.maintenanceMessage);
     final ann = await backend.newAnnouncement();
     if (ann != null) await voice.speak(ann);
@@ -289,6 +288,51 @@ class HadaqController extends ChangeNotifier {
     }
     phase = p;
     notifyListeners();
+  }
+
+  // ================= The four buttons =================
+
+  static const welcomeText = 'مرحبًا بك! أنا مساعدك الذكي، رفيقك الذي يساعدك على التنقل بأمان والتعرّف على ما يحيط بك '
+      'بسهولة واستقلالية. أستطيع مساعدتك في التعرّف على الأشياء من حولك، والتعرّف على الأدوية والعملات، وقراءة '
+      'النصوص والمستندات لك صوتيًا، بالإضافة إلى تسهيل إجراء المكالمات الهاتفية وإرسال الرسائل إلى أهلك وأصدقائك. '
+      'أنا هنا لأجعل تفاعلك مع العالم من حولك أكثر سهولة ووضوحًا، وأمنحك تجربة أكثر استقلالية وثقة.';
+
+  /// «أرني / وصّلني / كلّمني / راسلني»: says what the button does, then starts it.
+  Future<void> onTile(String id) async {
+    if (inSetup || phase == Phase.sos || phase == Phase.update) return;
+    if (voice.isListening) await voice.cancelListening();
+    if (_busy) return;
+    await voice.stopSpeaking();
+    final (String intro, String command) = switch (id) {
+      'see' => ('أرني: أصف لك ما أمامك، وأقرأ النصوص، وأتعرف على العملات والأدوية.', 'ما الذي أمامي'),
+      'go' => ('وصّلني: أرشدك إلى المكان الذي تريده.', 'وجهني'),
+      'call' => ('كلّمني: أتصل بمن تريد.', 'اتصل'),
+      _ => ('راسلني: أرسل رسالة واتساب لمن تريد.', 'ارسل رسالة واتساب'),
+    };
+    _busy = true;
+    _fromTile = true;
+    try {
+      heard = '';
+      await _say(intro, phase: Phase.answer, show: false);
+      await handle(command);
+      heard = '';
+      notifyListeners();
+    } finally {
+      fx.stopThinking();
+      _fromTile = false;
+      _busy = false;
+    }
+  }
+
+  /// Set while a task started from one of the four buttons (no «are you sure?» first).
+  bool _fromTile = false;
+
+  /// Didn't understand: asks to repeat; the screen shows only «؟؟؟» (not what was heard).
+  Future<void> _notUnderstood() async {
+    heard = '';
+    answer = '؟؟؟';
+    objectLabel = null;
+    await _say('أعد ما قلت، لم أفهمك.', phase: Phase.answer, show: false);
   }
 
   // ================= Gestures =================
@@ -443,7 +487,7 @@ class HadaqController extends ChangeNotifier {
       case IntentType.unclear:
         if (intent.options.length == 2) return _clarify(intent.options, intent.settings);
         await fx.cue(Cue.error);
-        return await _say('لم أفهم جيدًا. أعد قولها بطريقة أخرى.', phase: Phase.answer);
+        return _notUnderstood();
     }
   }
 
@@ -499,9 +543,9 @@ class HadaqController extends ChangeNotifier {
         final who = s('who'), msg = s('text');
         final channel = s('channel') == 'sms' ? 'sms' : 'whatsapp';
         if (who.isEmpty) {
-          await _message(msg, channel, textOnly: true);
+          await _message(msg, channel, textOnly: true, askFirst: true);
         } else {
-          await _message(msg.isEmpty ? who : '$who قل له $msg', channel);
+          await _message(msg.isEmpty ? who : '$who قل له $msg', channel, askFirst: true);
         }
       case 'open_app':
         if (s('app').isEmpty) return false;
@@ -528,7 +572,7 @@ class HadaqController extends ChangeNotifier {
                         : null;
         await _ride(key, destName: s('place').isEmpty ? null : s('place'));
       case 'camera':
-        final ok = await _confirm('أفتح الكاميرا وأصوّر ما أمامك؟');
+        final ok = await _confirm('هل أفتح الكاميرا وأصوّر ما أمامك؟');
         if (ok == true) {
           await _vision(s('question').isEmpty ? text : s('question'));
         } else {
@@ -782,6 +826,9 @@ class HadaqController extends ChangeNotifier {
   }
 
   /// Hadaq came back to the screen (from Settings or WhatsApp).
+  /// Destination handed to Google Maps; checked when the user comes back.
+  NearbyPlace? _mapsTarget;
+
   Future<void> onResumed() async {
     final d = _afterAutoSend;
     if (d != null) {
@@ -796,7 +843,12 @@ class HadaqController extends ChangeNotifier {
     }
     if (_backFromWhatsApp) {
       _backFromWhatsApp = false;
-      return _offerFinish('رجعت من واتساب.');
+      return _afterMessage('رجعت من واتساب.', 'whatsapp');
+    }
+    final m = _mapsTarget;
+    if (m != null) {
+      _mapsTarget = null;
+      return _backFromMaps(m);
     }
   }
 
@@ -826,7 +878,7 @@ class HadaqController extends ChangeNotifier {
   Future<Position?> _here() async {
     if (!kIsWeb && !await Geolocator.isLocationServiceEnabled()) {
       fx.stopThinking();
-      final ok = await _confirm('خدمة الموقع مقفلة، وأحتاجها لهذه المهمة. أشغّلها لك؟');
+      final ok = await _confirm('خدمة الموقع مقفلة، وأحتاجها لهذه المهمة. هل أشغّلها لك؟');
       if (ok != true) return null;
       if (!await NativeBridge.autoSendEnabled()) {
         await _say('ستظهر نافذة تشغيل الموقع. اضغط: موافق، أسفل النافذة.', phase: Phase.answer);
@@ -839,17 +891,29 @@ class HadaqController extends ChangeNotifier {
     return location.current();
   }
 
+  /// After a message: «هل تريد إرسال رسالة أخرى؟» yes → again; no → «هل أنهي المهمة؟».
+  Future<void> _afterMessage(String done, String channel) async {
+    final more = await _confirm('$done هل تريد إرسال رسالة أخرى؟');
+    if (more == true) return _message('', channel);
+    if (more == false) return _offerFinish('');
+  }
+
   /// After a location or WhatsApp task: «هل أنهي المهمة؟». Yes → back to the welcome
   /// screen, which asks «كيف أساعدك؟» and listens. No → stays with the task.
   Future<void> _offerFinish(String done) async {
     final ok = await _confirm('${done.isEmpty ? '' : '$done '}هل أنهي المهمة؟');
     if (ok == true) return _goHome();
-    if (ok == false) await _say('حسنًا، أنا معك.', phase: Phase.answer);
+    if (ok == false) {
+      final t = await _listenFor('بماذا تريد أن أساعدك؟');
+      if (t != null) return handle(t);
+    }
   }
 
-  /// Ends whatever was going on and starts fresh: «كيف أساعدك؟», then listens.
+  /// Ends whatever was going on and returns to the main screen («انتهت المهمة»).
+  /// The user touches the screen when they need something else.
   Future<void> _goHome() async {
     if (guiding) _stopGuidance(silent: true);
+    _mapsTarget = null;
     _pending = null;
     _results = [];
     _choosingPlace = false;
@@ -860,8 +924,8 @@ class HadaqController extends ChangeNotifier {
     objectLabel = null;
     phase = Phase.idle;
     notifyListeners();
-    await voice.speak('كيف أساعدك؟');
-    return _listenAndHandle();
+    await fx.cue(Cue.saved);
+    await voice.speak('انتهت المهمة.');
   }
 
   /// «أنهِ المهمة»، «خلاص»، «لا شكرًا»… said in answer to a task question.
@@ -1017,15 +1081,15 @@ class HadaqController extends ChangeNotifier {
     if (p.distance <= _walkEasy) {
       _pending = _Pending('guide', p);
       suggestions = const ['نعم، وجّهني', 'أنهِ المهمة'];
-      q = '$base أوجهك إليه حتى تصل، أم أنهي المهمة؟';
+      q = '$base هل أوجهك إليه حتى تصل، أم أنهي المهمة؟';
     } else if (p.distance <= _walkMax) {
       _pending = _Pending('farChoice', p);
       suggestions = const ['امشيني', 'اطلب سيارة', 'أنهِ المهمة'];
-      q = '$base المشي طويل. أوجهك مشيًا، أم أطلب سيارة، أم أنهي المهمة؟';
+      q = '$base المشي طويل. هل أوجهك مشيًا، أم أطلب سيارة، أم أنهي المهمة؟';
     } else {
       _pending = _Pending('ride', p);
       suggestions = const ['اطلب سيارة', 'أنهِ المهمة'];
-      q = '$base بعيد على المشي. أطلب لك سيارة، أم أنهي المهمة؟';
+      q = '$base بعيد على المشي. هل أطلب لك سيارة، أم أنهي المهمة؟';
     }
     // Ask and listen straight away (no tap needed).
     final t = await _listenFor(q);
@@ -1133,16 +1197,33 @@ class HadaqController extends ChangeNotifier {
       _pending = null;
       return _startGuidance(pend!.data as NearbyPlace);
     }
-    final last = _lastTarget;
-    if (last != null) return _startGuidance(last);
-    await _say('إلى أين؟ قل مثلًا: خذني إلى أقرب صيدلية.', phase: Phase.answer);
+    // 1) Location on (asks to switch it on if needed), 2) where to.
+    if (await _here() == null) {
+      return await _say('لا أستطيع تحديد موقعك بدون خدمة الموقع. قلها متى أردت.', phase: Phase.answer);
+    }
+    for (var i = 0; i < 2; i++) {
+      final a = await _listenFor(i == 0 ? 'إلى أين تريد أن تذهب؟' : 'قل اسم المكان، مثل: أقرب صيدلية، أو البيت.');
+      if (a == null) return;
+      if (_saysFinish(a)) return _goHome();
+      final dest = _destinationFrom(a);
+      if (dest != null) return _startGuidanceFromText(dest);
+    }
+  }
+
+  /// The place in an answer to «إلى أين؟»: «إلى أقرب صيدلية لو سمحت» → «صيدلية».
+  String? _destinationFrom(String answer) {
+    final places = memory.data.places.map((p) => p.name).toList();
+    final i = IntentClassifier(savedPlaceNames: places).classify('خذني الى $answer');
+    final d = (i.arg ?? '').trim();
+    if (d.isEmpty || RegExp(r'^(مكان|مشوار|برا|بره|الخارج)$').hasMatch(normalizeAr(d))) return null;
+    return d;
   }
 
   Future<void> _toSavedPlaceAndGo(Place p) => _startGuidance(NearbyPlace(p.name, p.lat, p.lon, 0, 0));
 
   /// Turn-by-turn guidance on a real walking route (falls back to straight-line
   /// direction if no route is available). Keeps the screen awake while walking.
-  Future<void> _startGuidance(NearbyPlace target, {bool force = false}) async {
+  Future<void> _startGuidance(NearbyPlace target, {bool force = false, bool askMaps = true}) async {
     _stopGuidance(silent: true);
     _thinking();
     final pos = await _here();
@@ -1151,6 +1232,20 @@ class HadaqController extends ChangeNotifier {
       return await _say('لا أستطيع تحديد موقعك لبدء الإرشاد.', phase: Phase.answer);
     }
     final far = LocationService.distance(pos.latitude, pos.longitude, target.lat, target.lon);
+    if (askMaps && (force || far <= _walkMax)) {
+      // «هل تريد فتح خرائط جوجل؟» Yes → Google Maps reads the way; no (or silence) → Hadaq guides.
+      fx.stopThinking();
+      final a = await _listenFor('هل تريد أن أفتح خرائط جوجل لترشدك إلى ${target.name}؟ أم أرشدك أنا؟');
+      if (a != null) {
+        final n = normalizeAr(a);
+        final it = IntentClassifier().classify(a).type;
+        if (_saysFinish(a) && it != IntentType.no) return _goHome();
+        final wantsMaps = RegExp(r'(خرايط|خريطه|جوجل|قوقل|ماب)').hasMatch(n) ||
+            (it == IntentType.yes && !RegExp(r'(انت|حدق)').hasMatch(n));
+        if (wantsMaps) return _launchGoogleMaps(target);
+      }
+      _thinking();
+    }
     if (!force && far > _walkMax) {
       fx.stopThinking();
       _lastTarget = target;
@@ -1158,7 +1253,7 @@ class HadaqController extends ChangeNotifier {
       suggestions = const ['نعم، أوبر', 'كريم', 'امشيني'];
       return await _say(
           '${target.name} على بعد ${formatDistance(far)}، حوالي ${walkingTime(far)}. هذا بعيد على المشي، '
-          'الأفضل أن تطلب سيارة. أفتح لك أوبر والوجهة جاهزة؟ وإن أردت المشي قل: امشيني.',
+          'الأفضل أن تطلب سيارة. هل أفتح لك أوبر والوجهة جاهزة؟ وإن أردت المشي قل: امشيني.',
           phase: Phase.answer);
     }
     guiding = true;
@@ -1298,10 +1393,13 @@ class HadaqController extends ChangeNotifier {
       final known = memory.data.name;
 
       // 1) Welcome + permissions.
-      _setupShow(1, 'أهلًا بك في حَدَق');
       if (memory.data.setupDone.isEmpty) {
-        await voice.speak('أهلًا بك في حَدَق. أسئلة قصيرة لأتعرف عليك، ولتجاوز أي سؤال قل: تخطَّ.');
+        _setupShow(1, welcomeText);
+        await voice.speak('$welcomeText للمساعدة انقر في أي مكان، أو ارفع زر الصوت.');
+        _setupShow(1, 'أسئلة قصيرة لأتعرف عليك');
+        await voice.speak('أسئلة قصيرة لأتعرف عليك، ولتجاوز أي سؤال قل: تخطَّ.');
       } else {
+        _setupShow(1, 'أهلًا بعودتك');
         await voice.speak('أهلًا بعودتك${known != null ? ' يا $known' : ''}. نكمل الإعداد من حيث توقفنا.');
       }
       if (!done('permissions')) {
@@ -1381,7 +1479,7 @@ class HadaqController extends ChangeNotifier {
   }
 
   Future<void> _setupSpeed() async {
-    var q = 'سرعة كلامي مناسبة؟ قل: مناسبة، أو أبطأ، أو أسرع.';
+    var q = 'هل سرعة كلامي مناسبة؟ قل: مناسبة، أو أبطأ، أو أسرع.';
     for (var i = 0; i < 4; i++) {
       final a = await _ask(4, q);
       final sp = a == null ? 'ok' : SetupAnswers.speed(a);
@@ -1393,7 +1491,7 @@ class HadaqController extends ChangeNotifier {
       await memory.update((d) => d.speechRate =
           (sp == 'slower' ? d.speechRate * 0.8 : d.speechRate * 1.25).clamp(0.5, 2.0).toDouble());
       await _applyVoiceSettings();
-      q = 'وهكذا؟';
+      q = 'هل هكذا مناسبة؟';
     }
     await memory.update((d) {
       if (!d.setupDone.contains('speed')) d.setupDone.add('speed');
@@ -1432,16 +1530,16 @@ class HadaqController extends ChangeNotifier {
     // Android only lets the user grant a permission by pressing «سماح» in the system
     // window; Hadaq asks by voice and opens that window right after «نعم».
     final asks = <(String, Future<bool> Function(), Future<void> Function())>[
-      ('أسمح لي بموقعك لأرشدك؟', () async => (await Permission.locationWhenInUse.status).isGranted,
+      ('هل تسمح لي بموقعك لأرشدك؟', () async => (await Permission.locationWhenInUse.status).isGranted,
           () async => await location.ensurePermission()),
-      ('أسمح لي بجهات الاتصال لأتصل وأراسل من تريد؟', () async => (await Permission.contacts.status).isGranted,
+      ('هل تسمح لي بجهات الاتصال لأتصل وأراسل من تريد؟', () async => (await Permission.contacts.status).isGranted,
           () async => await Permission.contacts.request()),
-      ('أسمح لي بإجراء المكالمات؟', () async => (await Permission.phone.status).isGranted,
+      ('هل تسمح لي بإجراء المكالمات؟', () async => (await Permission.phone.status).isGranted,
           () async => await Permission.phone.request()),
       if (!_playBuild)
-        ('أسمح لي بإرسال رسائل الطوارئ؟', () async => (await Permission.sms.status).isGranted,
+        ('هل تسمح لي بإرسال رسائل الطوارئ؟', () async => (await Permission.sms.status).isGranted,
             () async => await Permission.sms.request()),
-      ('أسمح لي بالكاميرا لأصف لك ما أمامك؟', () async => (await Permission.camera.status).isGranted,
+      ('هل تسمح لي بالكاميرا لأصف لك ما أمامك؟', () async => (await Permission.camera.status).isGranted,
           () async => await Permission.camera.request()),
     ];
     for (final (q, granted, request) in asks) {
@@ -1642,11 +1740,38 @@ class HadaqController extends ChangeNotifier {
         if (t == null) return;
       }
     }
+    return _launchGoogleMaps(t);
+  }
+
+  /// Opens Google Maps walking navigation to [t] by its coordinates. On return to
+  /// Hadaq ([onResumed]) the distance is checked: arrived → «هل أنهي المهمة؟».
+  Future<void> _launchGoogleMaps(NearbyPlace t) async {
     _lastTarget = t;
-    await _say('أفتح خرائط جوجل للمشي إلى ${t.name}، وستقرأ عليك الاتجاهات.', phase: Phase.answer);
+    _pending = null;
+    await _say('أفتح خرائط جوجل للمشي إلى ${t.name}، وستقرأ عليك الاتجاهات. عندما تصل ارجع إلى حدق.',
+        phase: Phase.answer);
     final ok = await _launch('google.navigation:q=${t.lat},${t.lon}&mode=w') ||
         await _launch('https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lon}&travelmode=walking');
-    if (!ok) await _say('تعذّر فتح خرائط جوجل. أستطيع أن أرشدك بنفسي: قل امشيني.', phase: Phase.answer);
+    if (ok) {
+      _mapsTarget = t;
+      return;
+    }
+    await _say('تعذّر فتح خرائط جوجل، فسأرشدك أنا.', phase: Phase.answer);
+    return _startGuidance(t, force: true, askMaps: false);
+  }
+
+  /// Back from Google Maps: arrived → «وصلت… هل أنهي المهمة؟»; not yet → offer Hadaq's guidance.
+  Future<void> _backFromMaps(NearbyPlace t) async {
+    final pos = await location.current(wait: const Duration(seconds: 6));
+    if (pos == null) return _offerFinish('رجعت من الخرائط.');
+    final d = LocationService.distance(pos.latitude, pos.longitude, t.lat, t.lon);
+    if (d <= 40) {
+      await fx.cue(Cue.saved);
+      return _offerFinish('وصلت إلى ${t.name}.');
+    }
+    final ok = await _confirm('باقٍ ${formatDistance(d)} إلى ${t.name}. هل أكمل إرشادك أنا؟');
+    if (ok == true) return _startGuidance(t, force: true, askMaps: false);
+    if (ok == false) return _offerFinish('');
   }
 
   /// Ride apps by package; Uber also takes the destination in its link.
@@ -1674,7 +1799,7 @@ class HadaqController extends ChangeNotifier {
     }
     if (t == null) return;
     final (label, pkg) = _rideApps[app ?? 'uber']!;
-    final ok = await _confirm('أطلب سيارة من $label إلى ${t.name}؟');
+    final ok = await _confirm('هل أطلب سيارة من $label إلى ${t.name}؟');
     if (ok != true) return await _say('حسنًا، لم أطلب.', phase: Phase.answer);
     _lastTarget = t;
 
@@ -1702,7 +1827,7 @@ class HadaqController extends ChangeNotifier {
   Future<void> _visionAsked(String text) async {
     final explicit = RegExp(r'(الكاميرا|كاميرا|صور|التقط|امامي|قدامي|صف لي|صف المكان|ماذا تري|وش تشوف)').hasMatch(normalizeAr(text));
     if (!explicit) {
-      final ok = await _confirm('أفتح الكاميرا وأصوّر ما أمامك؟');
+      final ok = await _confirm('هل أفتح الكاميرا وأصوّر ما أمامك؟');
       if (ok != true) return await _say('حسنًا.', phase: Phase.answer);
     }
     return _vision(text);
@@ -1742,7 +1867,17 @@ class HadaqController extends ChangeNotifier {
 
   /// «ارسل لأحمد واتساب قل له إني في الطريق»: find the contact, get the text
   /// (asks for it if missing), read it back, and send only after «نعم».
-  Future<void> _message(String rest, String channel, {bool textOnly = false}) async {
+  Future<void> _message(String rest, String channel, {bool textOnly = false, bool askFirst = false}) async {
+    if (channel == 'whatsapp' && !_fromTile && (askFirst || (rest.trim().isEmpty && !textOnly))) {
+      final ok = await _confirm('هل تريد إرسال رسالة على واتساب؟');
+      if (ok != true) {
+        if (ok == false) {
+          final t = await _listenFor('بماذا أخدمك؟');
+          if (t != null) return handle(t);
+        }
+        return;
+      }
+    }
     ContactMatch? who;
     var text = textOnly ? rest.trim() : '';
     if (!textOnly && rest.trim().isNotEmpty) {
@@ -1784,7 +1919,7 @@ class HadaqController extends ChangeNotifier {
       text = Messaging.cleanMessage(t);
     }
     final d = _Draft(who.name, who.number, text, channel);
-    final ok = await _confirm('سأرسل إلى ${who.name}${channel == 'sms' ? ' رسالة نصية' : ' على واتساب'}: $text. أرسل؟');
+    final ok = await _confirm('سأرسل إلى ${who.name}${channel == 'sms' ? ' رسالة نصية' : ' على واتساب'}: $text. هل أرسلها؟');
     if (ok == true) return _sendDraft(d);
     await _say(ok == false ? 'حسنًا، لم أرسلها.' : 'لم أسمع تأكيدًا، فلم أرسلها.', phase: Phase.answer);
   }
@@ -1820,7 +1955,7 @@ class HadaqController extends ChangeNotifier {
     if (!auto && !_playBuild && !_autoSendOffered) {
       // One time: offer to switch on auto-send, then carry on with this same message.
       _autoSendOffered = true;
-      final ok = await _confirm('الإرسال التلقائي في واتساب غير مفعّل. أفعّله الآن؟ تحتاجه مرة واحدة فقط.');
+      final ok = await _confirm('هل تريد أن أرسل رسائل واتساب تلقائيًا؟ تفعّله بنفسك مرة واحدة فقط من الإعدادات.');
       if (ok == true) {
         _afterAutoSend = d;
         await _say(
@@ -1872,7 +2007,7 @@ class HadaqController extends ChangeNotifier {
       case 'not_installed':
         _sentDraft = null;
         _pending = _Pending('smsInstead', d);
-        return await _say('واتساب غير مثبت على جوالك. أرسلها رسالة نصية بدلًا منه؟', phase: Phase.answer);
+        return await _say('واتساب غير مثبت على جوالك. هل أرسلها رسالة نصية بدلًا منه؟', phase: Phase.answer);
       default:
         _sentDraft = null;
         await _say('تعذّر فتح واتساب.', phase: Phase.answer);
@@ -1985,7 +2120,7 @@ class HadaqController extends ChangeNotifier {
   }
 
   Future<void> _confirmCall(String name, String number) async {
-    final ok = await _confirm('أتصل بـ $name؟');
+    final ok = await _confirm('هل أتصل بـ $name؟');
     if (ok == true) return _placeCall(name, number);
     await _say(ok == false ? 'حسنًا، لن أتصل.' : 'لم أسمع تأكيدًا، فلم أتصل.', phase: Phase.answer);
   }
@@ -2023,49 +2158,74 @@ class HadaqController extends ChangeNotifier {
   // ================= SOS =================
 
   Future<void> triggerSos() async {
-    if (phase == Phase.sos) return;
-    _sosCancelled = false;
-    await voice.cancelListening();
-    await voice.stopSpeaking();
-    fx.stopThinking();
-    final contacts = memory.data.emergencyContacts;
-    sosTargets = contacts.map((c) => c.name).join(' و');
-    phase = Phase.sos;
-    sosCount = 5;
-    heard = 'النجدة!';
-    notifyListeners();
-    await fx.cue(Cue.alarm);
-    if (contacts.isEmpty) {
-      await voice.speak(local: true, 'طوارئ. لا توجد جهة طوارئ محفوظة. اتصل بالرقم ${backend.config.emergencyNumber}. ولإضافة جهة قل لاحقًا: أضف أمي جهة طوارئ رقمها، ثم الرقم.');
-      phase = Phase.answer;
-      answer = 'لا توجد جهة طوارئ محفوظة. اتصل بـ ${backend.config.emergencyNumber}.';
+    if (phase == Phase.sos || _sosRunning) return;
+    _sosRunning = true;
+    try {
+      _sosCancelled = false;
+      await voice.cancelListening();
+      await voice.stopSpeaking();
+      fx.stopThinking();
+      final contacts = memory.data.emergencyContacts;
+      sosTargets = contacts.map((c) => c.name).join(' و');
+      phase = Phase.sos;
+      sosCount = 5;
+      heard = 'النجدة!';
       notifyListeners();
-      return;
-    }
-    await voice.speak('سأرسل موقعك إلى $sosTargets. قل لا أو المس الشاشة للإلغاء.', local: true);
-    // Listen for «لا» during the countdown.
-    unawaited(voice.listen(onPartial: (t) {
-      final n = normalizeAr(t);
-      if (RegExp(r'(^| )(لا|الغ|توقف|الغاء)( |$)').hasMatch(n)) cancelSos();
-    }));
-    for (var i = 5; i > 0; i--) {
+      await fx.cue(Cue.alarm);
+      if (contacts.isEmpty) {
+        await voice.speak(local: true, 'طوارئ. لا توجد جهة طوارئ محفوظة. اتصل بالرقم ${backend.config.emergencyNumber}. ولإضافة جهة قل لاحقًا: أضف أمي جهة طوارئ رقمها، ثم الرقم.');
+        phase = Phase.answer;
+        answer = 'لا توجد جهة طوارئ محفوظة. اتصل بـ ${backend.config.emergencyNumber}.';
+        notifyListeners();
+        return;
+      }
+      // Location: if it is off, ask to switch it on to add the coordinates; «لا» sends without them.
+      var withLocation = true;
+      if (!kIsWeb && !await Geolocator.isLocationServiceEnabled()) {
+        final ok = await _confirm('هل أشغّل خدمة الموقع لأرسل موقعك مع الاستغاثة؟');
+        if (_sosCancelled) return;
+        withLocation = ok == true && await NativeBridge.enableLocation();
+        phase = Phase.sos;
+        heard = 'النجدة!';
+        notifyListeners();
+      }
+      _sosWithLocation = withLocation;
+      // Confirmation with a way out: a short countdown that «لا» or a tap cancels.
+      await voice.speak(
+          'هل أرسل رسالة الاستغاثة${withLocation ? ' مع موقعك' : ''} إلى $sosTargets؟ سأرسلها بعد خمس ثوانٍ. '
+          'للإلغاء قل لا، أو المس الشاشة.',
+          local: true);
+      // Listen for «لا» during the countdown.
+      unawaited(voice.listen(onPartial: (t) {
+        final n = normalizeAr(t);
+        if (RegExp(r'(^| )(لا|الغ|توقف|الغاء)( |$)').hasMatch(n)) cancelSos();
+      }));
+      for (var i = 5; i > 0; i--) {
+        if (_sosCancelled) return;
+        sosCount = i;
+        notifyListeners();
+        fx.cue(Cue.thinking);
+        await Future.delayed(const Duration(seconds: 1));
+      }
       if (_sosCancelled) return;
-      sosCount = i;
-      notifyListeners();
-      fx.cue(Cue.thinking);
-      await Future.delayed(const Duration(seconds: 1));
+      await voice.cancelListening();
+      await _sendSos(contacts);
+  
+    } finally {
+      _sosRunning = false;
     }
-    if (_sosCancelled) return;
-    await voice.cancelListening();
-    await _sendSos(contacts);
   }
+
+  bool _sosRunning = false;
 
   Future<void> _sendSos(List<Person> contacts) async {
     sosCount = 0;
     notifyListeners();
-    final pos = await location.current();
+    final pos = _sosWithLocation ? await location.current() : null;
     final name = memory.data.name ?? 'مستخدم حدق';
-    final where = pos != null ? 'موقعي: ${LocationService.mapsLink(pos.latitude, pos.longitude)}' : 'تعذّر تحديد الموقع.';
+    final where = pos != null
+        ? 'موقعي: ${LocationService.mapsLink(pos.latitude, pos.longitude)}'
+        : (_sosWithLocation ? 'تعذّر تحديد الموقع.' : '');
     final msg = 'نداء استغاثة من $name عبر تطبيق حدق: أحتاج مساعدة. $where';
     final numbers = contacts.map((c) => c.phone).toList();
     final sent = await NativeBridge.sendSms(numbers, msg);
@@ -2080,7 +2240,8 @@ class HadaqController extends ChangeNotifier {
     await fx.cue(sent > 0 || opened ? Cue.saved : Cue.error);
     phase = Phase.answer;
     final (shown, spoken) = sent > 0
-        ? ('أُرسل موقعك إلى $sosTargets.', 'أرسلت موقعك إلى $sosTargets. ابقَ في مكانك إن استطعت.')
+        ? (pos != null ? 'أُرسلت الاستغاثة وموقعك إلى $sosTargets.' : 'أُرسلت الاستغاثة إلى $sosTargets.',
+            pos != null ? 'أرسلت الاستغاثة وموقعك إلى $sosTargets. ابقَ في مكانك إن استطعت.' : 'أرسلت رسالة الاستغاثة إلى $sosTargets.')
         : opened
             ? ('فُتحت الرسائل وموقعك جاهز. اضغط إرسال.', 'فتحت تطبيق الرسائل وفيه موقعك جاهز. اضغط زر الإرسال.')
             : ('تعذّر إرسال الرسالة. اتصل بـ $sos.', 'تعذّر إرسال الرسالة. اتصل بالرقم $sos.');
@@ -2088,6 +2249,8 @@ class HadaqController extends ChangeNotifier {
     notifyListeners();
     await _say(spoken, phase: Phase.answer);
   }
+
+  bool _sosWithLocation = true;
 
   Future<void> cancelSos() async {
     if (phase != Phase.sos || _sosCancelled) return;

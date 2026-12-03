@@ -3,7 +3,7 @@
     "short_name": "حَدَق",
     "start_url": "/app/",
     "display": "standalone",
-    "background_color": "#060E2E",
+    "background_color": "#0B1A4A",
     "theme_color": "#0B1A4A",
     "description": "حَدَق — رفيقك الذكي يرى معك",
     "orientation": "portrait-primary",

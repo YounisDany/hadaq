@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'app/controller.dart';
 import 'ui/home.dart';
 import 'ui/theme.dart';
+import 'ui/splash.dart';
 
 /// The screen gallery opens only with `--dart-define=DEMO=true` or, on web, `?demo`.
 /// Otherwise web and mobile both run the real app.
@@ -65,7 +66,7 @@ class HadaqApp extends StatelessWidget {
           ? HomeScreen(c: controller)
           : controller.demoMode
               ? DemoShell(c: controller)
-              : _WebAppFrame(child: HomeScreen(c: controller)),
+              : SplashScreen(next: () => _WebAppFrame(child: HomeScreen(c: controller))),
     );
   }
 }

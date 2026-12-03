@@ -2,26 +2,32 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
-/// Colours from the Hadaq design (dark navy, blue orb, AAA-contrast text).
+/// Hadaq colours: one royal-purple background on every screen, white text and
+/// white 2px edges on boxes and buttons (high contrast for low vision).
 abstract class HC {
-  static const bgTop = Color(0xFF0B1A4A);
-  static const bgBottom = Color(0xFF060E2E);
-  static const navy = Color(0xFF0F2366);
-  static const card = Color(0xFF16296E);
-  static const cardBorder = Color(0xFF2B3F8A);
-  static const blue = Color(0xFF3D8BFF);
-  static const blueLight = Color(0xFF7FC0FF);
-  static const purple = Color(0xFF6C4DF5);
-  static const green = Color(0xFF22B35E);
-  static const amber = Color(0xFFF5A524);
-  static const red = Color(0xFFE5484D);
-  static const sosBg = Color(0xFF3A1430);
+  static const bg = Color(0xFF32106B); // the unified background
+  static const bgTop = Color(0xFF3A1479);
+  static const bgBottom = Color(0xFF2A0D5C);
+  static const navy = Color(0xFF1C0A45);
+  static const card = Color(0xFF45208A);
+  static const cardBorder = Colors.white;
+  static const blue = Color(0xFF5BA8FF);
+  static const blueLight = Color(0xFFA9D2FF);
+  static const violet = Color(0xFF8E6BFF);
+  static const purple = Color(0xFF8E6BFF);
+  static const pink = Color(0xFFE15BFF);
+  static const cyan = Color(0xFF4FE3FF);
+  static const green = Color(0xFF2ECC71);
+  static const amber = Color(0xFFFFB627);
+  static const red = Color(0xFFFF2E4C); // emergency
+  static const sosBg = Color(0xFF5A0F2A);
   static const text = Colors.white;
-  static const textDim = Color(0xFFB9C6EE); // 9.6:1 on bgTop
+  static const textDim = Color(0xFFE6DCFF); // still ≥ 10:1 on bg
+  static const edge = 2.0; // white border width for boxes and buttons
 }
 
-/// Frosted-glass surface for every card: blur what's behind, a translucent white
-/// sheen and a light edge. [tint] colours it (red for the emergency bar).
+/// Box/button surface: a light frosted fill with a solid white 2px edge.
+/// [tint] fills it with a solid colour (red for the emergency button).
 class Glass extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -36,20 +42,21 @@ class Glass extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
         child: Container(
           width: width,
           padding: padding,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(radius),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: t == null
-                  ? [Colors.white.withValues(alpha: 0.16), Colors.white.withValues(alpha: 0.05)]
-                  : [t.withValues(alpha: 0.34), t.withValues(alpha: 0.14)],
-            ),
-            border: Border.all(color: (t ?? Colors.white).withValues(alpha: t == null ? 0.24 : 0.55), width: 1.2),
+            color: t,
+            gradient: t != null
+                ? null
+                : LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Colors.white.withValues(alpha: 0.14), Colors.white.withValues(alpha: 0.04)],
+                  ),
+            border: Border.all(color: Colors.white, width: HC.edge),
           ),
           child: child,
         ),
@@ -67,9 +74,15 @@ double fitFont(String s, double base) {
   return base * 0.62;
 }
 
-ThemeData hadaqTheme() => ThemeData(
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: HC.bgBottom,
-      colorScheme: const ColorScheme.dark(primary: HC.blue, surface: HC.navy),
-      useMaterial3: true,
-    );
+ThemeData hadaqTheme() {
+  final base = ThemeData(
+    brightness: Brightness.dark,
+    fontFamily: 'Tajawal',
+    scaffoldBackgroundColor: HC.bg,
+    colorScheme: const ColorScheme.dark(primary: Colors.white, surface: HC.bg),
+    useMaterial3: true,
+  );
+  return base.copyWith(
+    textTheme: base.textTheme.apply(fontFamily: 'Tajawal', bodyColor: Colors.white, displayColor: Colors.white),
+  );
+}
