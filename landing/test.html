@@ -5,18 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>كن مختبِرًا لحَدَق</title>
 <meta name="description" content="انضم لمختبِري حَدَق — المساعد الصوتي للمكفوفين وضعاف البصر — وجرّبه قبل الجميع من Google Play.">
-<meta name="theme-color" content="#1F3BD8">
+<meta name="theme-color" content="#32106B">
 <meta property="og:title" content="كن مختبِرًا لحَدَق">
 <meta property="og:description" content="سجّل إيميلك، وانضم، وحمّل التطبيق من Google Play قبل الجميع.">
 <meta property="og:image" content="/img/app-icon.png">
 <link rel="icon" href="/img/app-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
 <style>
-  :root { --b1:#3D63FF; --b2:#2A44E6; --b3:#1C2CB8; --ink:#0E1640; --muted:#4A5585; --line:#E1E6F7; --green:#1f9d55; }
+  :root { --b1:#3A1479; --b2:#32106B; --b3:#2A0D5C; --ink:#1C0A45; --muted:#4A5585; --line:#E1E6F7; --green:#1f9d55; }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif; color: #fff; min-height: 100vh;
+  body { margin: 0; font-family: 'Tajawal', system-ui, sans-serif; color: #fff; min-height: 100vh;
     background: radial-gradient(1000px 600px at 15% 0%, rgba(255,255,255,.16), transparent 60%), linear-gradient(180deg, var(--b1), var(--b2) 60%, var(--b3)); }
   .wrap { width: min(1080px, 100% - 32px); margin-inline: auto; }
   :focus-visible { outline: 3px solid #FFD54A; outline-offset: 3px; border-radius: 12px; }
@@ -30,7 +30,7 @@
   .counter { display: inline-flex; align-items: center; gap: 12px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.2); border-radius: 999px; padding: 8px 16px; font-weight: 600; }
   .bar { width: 140px; height: 8px; background: rgba(255,255,255,.2); border-radius: 8px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: #fff; width: 0; transition: width .8s; }
-  .art { position: relative; aspect-ratio: 1; max-width: 420px; justify-self: center; width: 100%; }
+  .art { position: relative; aspect-ratio: 1 / 1.15; max-width: 420px; justify-self: center; width: 100%; }
   .art img { position: absolute; filter: drop-shadow(0 26px 34px rgba(8,16,90,.4)); }
   .float { animation: float 7s ease-in-out infinite; }
   .float.d2 { animation-delay: -2.5s; } .float.d3 { animation-delay: -4.5s; }
@@ -52,7 +52,7 @@
   input { width: 100%; font: inherit; padding: 13px 14px; border: 1.5px solid #cfd6ea; border-radius: 14px; color: var(--ink); background: #fff; }
   input:focus { outline: 2px solid var(--b2); border-color: transparent; }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 0 22px; border: 0; border-radius: 16px; font: inherit; font-weight: 700; font-size: 16.5px; cursor: pointer; text-decoration: none; background: var(--b2); color: #fff; box-shadow: 0 12px 28px rgba(42,68,230,.3); transition: transform .2s; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 0 22px; border: 0; border-radius: 16px; font: inherit; font-weight: 700; font-size: 16.5px; cursor: pointer; text-decoration: none; background: var(--b2); color: #fff; box-shadow: 0 12px 28px rgba(50,16,107,.3); transition: transform .2s; }
   .btn:hover { transform: translateY(-2px); }
   .btn[aria-disabled=true] { background: #c9d0e8; box-shadow: none; pointer-events: none; }
   .btn:disabled { background: #e3f6ea; box-shadow: none; cursor: default; transform: none; }
@@ -80,9 +80,8 @@
       <div class="counter" aria-live="polite"><span id="cnt">…</span><span class="bar" aria-hidden="true"><i id="bar"></i></span></div>
     </div>
     <div class="art" aria-hidden="true">
-      <img src="/img/orb.webp" alt="" style="width:62%;left:19%;top:18%" class="float">
-      <img src="/img/phone.webp" alt="" style="width:26%;right:2%;top:4%" class="float d2">
-      <img src="/img/bubble.webp" alt="" style="width:40%;left:0;bottom:4%" class="float d3">
+      <img src="/img/shots2/splash.webp" alt="" style="width:46%;left:6%;top:10%;rotate:8deg;border-radius:28px;border:7px solid #12052c" class="float d2">
+      <img src="/img/shots2/home.webp" alt="" style="width:50%;right:6%;top:2%;rotate:-5deg;border-radius:30px;border:7px solid #12052c" class="float">
     </div>
   </section>
 
