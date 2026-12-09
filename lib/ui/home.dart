@@ -81,7 +81,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       curve: Curves.easeOutCubic,
                       child: idle ? _Tiles(c: c) : const SizedBox(width: double.infinity),
                     ),
-                    _SosButton(c: c),
+                    if (c.phase == Phase.sos) _SosButton(c: c) else if (!idle) _HomeButton(c: c),
                   ],
                 ),
               ),
@@ -412,7 +412,7 @@ class _StatusChip extends StatelessWidget {
       Phase.clarify => ('لم أتأكد بعد', HC.amber),
       Phase.sos => ('الطوارئ', HC.red),
       Phase.update => ('تحديث مطلوب', HC.amber),
-      Phase.setup => ('الإعداد', HC.green),
+      Phase.setup => ('الإعداد', HC.violet),
     };
     if (label == null) return const SizedBox(height: 0);
     return Container(
@@ -434,9 +434,9 @@ class _Tiles extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final h = (MediaQuery.sizeOf(context).height * 0.13).clamp(92.0, 124.0);
-    Widget tile(String id, Widget icon, String label, String hint) => Expanded(
-          child: _Tile(height: h, icon: icon, label: label, hint: hint, onTap: () => c.onTile(id)),
+    final h = (MediaQuery.sizeOf(context).height * 0.105).clamp(80.0, 112.0);
+    Widget tile(String id, Widget icon, String label, String hint, {Color? tint, VoidCallback? onTap}) => Expanded(
+          child: _Tile(height: h, icon: icon, label: label, hint: hint, tint: tint, onTap: onTap ?? () => c.onTile(id)),
         );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -450,7 +450,17 @@ class _Tiles extends StatelessWidget {
         Row(children: [
           tile('call', const Icon(Icons.phone_in_talk_rounded), 'كلّمني', 'أتصل بمن تريد'),
           const SizedBox(width: 12),
-          tile('chat', const _WhatsAppGlyph(), 'راسلني', 'أرسل رسالة واتساب'),
+          tile('chat', const _WhatsAppGlyph(), 'راسلني', 'أرسل رسالة نصية أو واتساب'),
+        ]),
+        const SizedBox(height: 12),
+        Row(children: [
+          tile('sos', const Icon(Icons.warning_amber_rounded), 'طوارئ', 'يرسل رسالة استغاثة وموقعك لجهة الطوارئ بعد عدّ تنازلي تستطيع إلغاءه',
+              tint: HC.red, onTap: () {
+            SemanticsService.sendAnnouncement(View.of(context), 'طوارئ', TextDirection.rtl);
+            c.triggerSos();
+          }),
+          const SizedBox(width: 12),
+          tile('exit', const Icon(Icons.logout_rounded), 'خروج', 'الخروج من تطبيق حدق'),
         ]),
       ]),
     );
@@ -463,7 +473,8 @@ class _Tile extends StatefulWidget {
   final String label;
   final String hint;
   final VoidCallback onTap;
-  const _Tile({required this.height, required this.icon, required this.label, required this.hint, required this.onTap});
+  final Color? tint;
+  const _Tile({required this.height, required this.icon, required this.label, required this.hint, required this.onTap, this.tint});
 
   @override
   State<_Tile> createState() => _TileState();
@@ -495,6 +506,7 @@ class _TileState extends State<_Tile> {
           child: Glass(
             radius: 24,
             padding: EdgeInsets.zero,
+            tint: widget.tint,
             child: SizedBox(
               height: widget.height,
               child: Column(
@@ -555,6 +567,50 @@ class _BubblePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_BubblePainter old) => false;
+}
+
+/// «الرئيسية»: shown at the bottom during a task (and in setup, to skip it): back home.
+class _HomeButton extends StatelessWidget {
+  final HadaqController c;
+  const _HomeButton({required this.c});
+
+  @override
+  Widget build(BuildContext context) {
+    void press() {
+      HapticFeedback.mediumImpact();
+      c.homeButton();
+    }
+
+    return Semantics(
+      button: true,
+      label: 'الرئيسية',
+      hint: c.phase == Phase.setup ? 'تخطي الإعداد والانتقال إلى الشاشة الرئيسية' : 'الرجوع إلى الشاشة الرئيسية',
+      excludeSemantics: true,
+      onTap: press,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: press,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: Glass(
+            radius: 22,
+            padding: EdgeInsets.zero,
+            child: const SizedBox(
+              height: 70,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.home_rounded, color: Colors.white, size: 32),
+                  SizedBox(width: 10),
+                  Text('الرئيسية', style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Red emergency button: tap = emergency (with a countdown that can be cancelled).

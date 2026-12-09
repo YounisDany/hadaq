@@ -34,6 +34,8 @@ class MemoryData {
   bool onboarded; // finished the first-launch voice setup
   bool? shareData; // consent to share data with the Hadaq team (null = not asked yet)
   List<String> setupDone; // setup steps already answered, so an interrupted setup resumes
+  int listenHints; // «تحدّث الآن» is said on the first 3 listens only
+  int homeTours; // the spoken tour of the main screen's buttons, first 3 launches
   String? name;
   List<Person> people;
   List<Place> places;
@@ -48,6 +50,8 @@ class MemoryData {
     List<Person>? people,
     List<Place>? places,
     List<String>? setupDone,
+    this.listenHints = 0,
+    this.homeTours = 0,
   })  : people = people ?? [],
         setupDone = setupDone ?? [],
         places = places ?? [];
@@ -59,6 +63,8 @@ class MemoryData {
         'onboarded': onboarded,
         'shareData': shareData,
         'setupDone': setupDone,
+        'listenHints': listenHints,
+        'homeTours': homeTours,
         'name': name,
         'people': people.map((p) => p.toJson()).toList(),
         'places': places.map((p) => p.toJson()).toList(),
@@ -71,6 +77,8 @@ class MemoryData {
         onboarded: j['onboarded'] as bool? ?? false,
         shareData: j['shareData'] as bool?,
         setupDone: ((j['setupDone'] as List?) ?? []).map((e) => e.toString()).toList(),
+        listenHints: (j['listenHints'] as num?)?.toInt() ?? 0,
+        homeTours: (j['homeTours'] as num?)?.toInt() ?? 0,
         name: j['name'] as String?,
         people: ((j['people'] as List?) ?? [])
             .map((e) => Person.fromJson(Map<String, dynamic>.from(e as Map)))

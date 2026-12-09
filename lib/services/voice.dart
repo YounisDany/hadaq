@@ -44,6 +44,7 @@ class VoiceService {
     }
 
     await _tts.awaitSpeakCompletion(true);
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) await _iosAudioSession();
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) await _pickArabicEngine();
     final langs = (await _tts.getLanguages as List?)?.map((e) => '$e').toList() ?? [];
     final lang = langs.firstWhere((l) => l.toLowerCase().replaceAll('_', '-').startsWith('ar-sa'),
@@ -61,6 +62,36 @@ class VoiceService {
 
   String? engine;
   bool hasArabicVoice = true;
+
+  /// iPhone: one shared «play and record» session for the microphone, the phone's
+  /// voice and the cloud voice, routed to the loudspeaker (not the earpiece, which is
+  /// iOS's default once the mic is in use) and to Bluetooth/AirPods when connected.
+  Future<void> _iosAudioSession() async {
+    try {
+      await AudioPlayer.global.setAudioContext(AudioContext(
+        iOS: AudioContextIOS(
+          category: AVAudioSessionCategory.playAndRecord,
+          options: const {
+            AVAudioSessionOptions.defaultToSpeaker,
+            AVAudioSessionOptions.allowBluetooth,
+            AVAudioSessionOptions.allowBluetoothA2DP,
+          },
+        ),
+      ));
+    } catch (_) {}
+    try {
+      await _tts.setSharedInstance(true);
+      await _tts.setIosAudioCategory(
+        IosTextToSpeechAudioCategory.playAndRecord,
+        [
+          IosTextToSpeechAudioCategoryOptions.defaultToSpeaker,
+          IosTextToSpeechAudioCategoryOptions.allowBluetooth,
+          IosTextToSpeechAudioCategoryOptions.allowBluetoothA2DP,
+        ],
+        IosTextToSpeechAudioMode.defaultMode,
+      );
+    } catch (_) {}
+  }
 
   Future<void> _pickLocalArabicVoice() async {
     try {

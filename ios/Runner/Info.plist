@@ -10,6 +10,39 @@
 	<string>تُفتح الكاميرا فقط عندما تسأل عن شيء أمامك.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>يستخدم حدق موقعك للإرشاد ولإرساله لجهات الطوارئ عند طلب النجدة.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>يبحث حدق في جهات اتصالك على الجوال ليتصل ويراسل من تسمّيه، ولا يرفعها إلى أي مكان.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>whatsapp</string>
+		<string>youtube</string>
+		<string>snapchat</string>
+		<string>instagram</string>
+		<string>tiktok</string>
+		<string>twitter</string>
+		<string>tg</string>
+		<string>fb</string>
+		<string>fb-messenger</string>
+		<string>comgooglemaps</string>
+		<string>google</string>
+		<string>googlechrome</string>
+		<string>googlegmail</string>
+		<string>spotify</string>
+		<string>nflx</string>
+		<string>zoomus</string>
+		<string>msteams</string>
+		<string>uber</string>
+		<string>careem</string>
+		<string>sms</string>
+		<string>tel</string>
+		<string>message</string>
+		<string>itms-apps</string>
+		<string>photos-redirect</string>
+		<string>maps</string>
+		<string>app-settings</string>
+	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
@@ -64,8 +97,6 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>

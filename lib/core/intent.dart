@@ -34,6 +34,9 @@ enum IntentType {
   choiceThird,
   ride, // «اطلب سيارة / أوبر / كريم»
   walkAnyway, // «امشيني» after a «far» warning
+  exitApp, // «اقفل حدق» / «اخرج من التطبيق»
+  teach, // «علّمني الكاميرا» / «ماذا أقول؟» — arg: topic key or null
+  goHome, // «الرئيسية» / «ارجع للرئيسية»
   unclear,
 }
 
@@ -139,6 +142,29 @@ class IntentClassifier {
     return s;
   }
 
+  /// Topics «علّمني …» knows. '' = the general «ماذا أقول؟». null = not a teach request.
+  static String? teachTopic(String t) {
+    final ask = RegExp(r'^(?:علمني|علميني|اشرح لي|اشرح|كيف استخدم|كيف اعمل|كيف اسوي|وش اقول|ماذا اقول|ايش اقول|شو احكي|وش اسوي|كيف استعمل|ساعدني افهم)(?: (.*))?$').firstMatch(t);
+    if (ask == null) return null;
+    final rest = (ask.group(1) ?? '').trim();
+    const topics = {
+      'camera': r'(كاميرا|الكاميرا|ارني|اشوف|الصور|التصوير)',
+      'medicine': r'(دواء|الدواء|ادويه|الادويه|علاج)',
+      'money': r'(نقود|النقود|فلوس|الفلوس|عمله|العمله|عملات|ريال)',
+      'walk': r'(مشي|المشي|الارشاد|وصلني|الخرايط|خرايط|الطريق|المواقع|الموقع)',
+      'ride': r'(سياره|السياره|اوبر|كريم|تاكسي)',
+      'call': r'(اتصال|الاتصال|كلمني|المكالمات|اتصل)',
+      'message': r'(رسايل|الرسايل|رساله|الرساله|راسلني|واتساب|الواتساب)',
+      'sos': r'(طواري|الطواري|النجده|الاستغاثه)',
+      'memory': r'(ذاكره|الذاكره|تتذكر)',
+      'voice': r'(صوت|الصوت|السرعه|الاهتزاز)',
+    };
+    for (final e in topics.entries) {
+      if (RegExp(e.value).hasMatch(rest)) return e.key;
+    }
+    return rest.isEmpty || RegExp(r'^(حدق|التطبيق|البرنامج|كل شي|كل شيء|الاوامر)$').hasMatch(rest) ? '' : null;
+  }
+
   Intent classify(String raw) {
     // Drop the wake phrase ("يا حدق، ...") so it doesn't affect matching.
     if (_foreignYes.hasMatch(raw.trim().replaceAll(RegExp(r'[.!?؟,،]'), '').trim())) {
@@ -155,6 +181,21 @@ class IntentClassifier {
     if (hasAny(t, ['النجده', 'ساعدوني', 'انقذوني', 'استغاثه', 'نجده']) ||
         t == 'الحقوني') {
       return Intent(IntentType.emergency, text: raw);
+    }
+
+    // «علّمني …» / «ماذا أقول؟» / «كيف أستخدم …؟» — short how-to, by topic.
+    final teach = teachTopic(t);
+    if (teach != null) return Intent(IntentType.teach, text: raw, arg: teach.isEmpty ? null : teach);
+
+    // Leaving the app: «اقفل حدق»، «اخرج من التطبيق»، «سكّر».
+    if (RegExp(r'^(?:ابي |ابغي |اريد ان |اريد )?(?:اقفل|سكر|اغلق|اخرج)(?: (?:حدق|التطبيق|البرنامج|تطبيق حدق))?$').hasMatch(t) ||
+        RegExp(r'(اقفل|اغلق|سكر|اطلع من|اخرج من|انهي) (حدق|التطبيق|البرنامج)').hasMatch(t)) {
+      return Intent(IntentType.exitApp, text: raw);
+    }
+
+    // Back to the main screen.
+    if (RegExp(r'^(?:ارجع |رجعني |روح |خذني )?(?:الي |علي )?(?:الشاشه )?(?:ال|لل)?رييسيه$').hasMatch(t)) {
+      return Intent(IntentType.goHome, text: raw);
     }
 
     // 2) Short conversational controls.

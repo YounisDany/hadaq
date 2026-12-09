@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { execFile } from 'node:child_process';
 import { searchPlaces, walkingRoute } from './maps.js';
 import { mountSurvey } from './survey.js';
+import { mountVisits } from './visits.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 if (fs.existsSync(path.join(__dirname, '.env'))) process.loadEnvFile(path.join(__dirname, '.env'));
@@ -394,6 +395,18 @@ const ACTIONS_PROMPT = `
  * Reply in the user's own language and dialect. Kept in code (not the editable
  * prompt) because the app reads "lang" to give the voice the same accent.
  */
+/**
+ * Photo questions: report a bad photo so the app can guide and retake, never guess
+ * about money or medicine, and always end medicine answers with the pharmacist line.
+ */
+const VISION_PROMPT = `
+قواعد الصورة:
+- أضف إلى JSON الحقل "quality": "dark" إن كانت الصورة مظلمة، أو "blurry" إن كانت مهزوزة، أو "far" إن كان المطلوب بعيدًا أو صغيرًا جدًا، أو "partial" إن كان مقطوعًا خارج الصورة، أو "ok". واجعلها غير "ok" فقط إذا منعتك المشكلة من الإجابة.
+- لا تخمّن أبدًا في العملات والأدوية: إن لم تتأكد فقل «لم أتأكد بعد» واقترح التقاطًا جديدًا.
+- عند ذكر عائق قدّر المسافة باتجاه المستخدم، مثل: «على بعد نحو متر أمامك».
+- إذا كانت الإجابة عن دواء فاختمها دائمًا بجملة: «راجع الصيدلي أو الطبيب قبل الاستخدام».
+`;
+
 const LANG_PROMPT = `
 اللغة واللهجة: اكتشف لغة المستخدم ولهجته من كلامه في هذا السؤال، وأجب في answer بنفس اللغة ونفس اللهجة تمامًا:
 المصري بالمصرية، والسعودي بالسعودية، والشامي بالشامية، والعراقي بالعراقية، والخليجي بالخليجية، والمغربي بالمغربية، واليمني باليمنية، والسوداني بالسودانية، ومن يتكلم بالإنجليزية فبالإنجليزية الأمريكية، وأي لغة أخرى بنفسها.
@@ -443,7 +456,7 @@ app.post('/api/ai/ask', async (req, res) => {
   if (!key) return res.status(503).json({ error: 'no_key' });
 
   // Language rule LAST so it wins over the Arabic wording of the prompts above it.
-  const system = s.ai_system_prompt + (b.actions && !vision ? ACTIONS_PROMPT : '') + LANG_PROMPT +
+  const system = s.ai_system_prompt + (b.actions && !vision ? ACTIONS_PROMPT : '') + (vision ? VISION_PROMPT : '') + LANG_PROMPT +
     (b.user_context ? `
 
 معلومات عن المستخدم (من ذاكرته): ${String(b.user_context).slice(0, 500)}` : '');
@@ -896,6 +909,7 @@ app.delete('/admin/api/testers/:id', requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
+mountVisits({ app, db, requireAdmin });
 mountSurvey({ app, db, getSecret, getSettings, limit, audit, now, requireAdmin, sendTts, landingDir, dir: __dirname });
 
 app.get(['/test', '/testers'], (req, res) => res.sendFile(path.join(landingDir, 'test.html'), { headers: { 'Cache-Control': 'no-cache' } }));

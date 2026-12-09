@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -163,10 +164,18 @@ class PhoneService {
   }
 
   /// Places the call directly (blind users can't hunt for the dial button);
-  /// falls back to opening the dialer.
+  /// falls back to opening the dialer. iPhone: tel: shows the system's own
+  /// «اتصال» confirmation (no app may place a call without it).
   Future<bool> call(String number) async {
     final n = number.replaceAll(RegExp(r'[^\d+]'), '');
     if (n.isEmpty) return false;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      try {
+        return await launchUrl(Uri.parse('tel:$n'));
+      } catch (_) {
+        return false;
+      }
+    }
     try {
       if ((await Permission.phone.request()).isGranted) {
         final ok = await _ch.invokeMethod<bool>('call', {'number': n});

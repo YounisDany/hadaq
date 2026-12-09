@@ -1,0 +1,85 @@
+# حَدَق — iPhone builds on Codemagic (macOS in the cloud; there is no Mac here).
+#
+# ios-unsigned   : unsigned IPA, to check that the iOS app builds. Needs nothing.
+# ios-testflight : signed IPA uploaded to TestFlight. Needs an Apple Developer
+#                  account and, in Codemagic, the App Store Connect API key added
+#                  under Teams → Integrations as «hadaq-asc», plus the app created
+#                  in App Store Connect with bundle id dev.waal.hadaq.
+#
+# Android is NOT built here (it builds on Windows with --flavor direct/play).
+
+definitions:
+  env: &env
+    flutter: 3.47.4
+    xcode: latest
+    cocoapods: default
+    vars:
+      HADAQ_API: https://hadaq.waal.dev
+      BUNDLE_ID: dev.waal.hadaq
+  checks: &checks
+    - name: Packages, analyze, tests
+      script: |
+        flutter pub get
+        flutter analyze --no-fatal-infos --no-fatal-warnings
+        flutter test
+
+workflows:
+  ios-unsigned:
+    name: iOS — unsigned IPA (build check)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment: *env
+    triggering:
+      events: [tag]
+      tag_patterns:
+        - pattern: 'ios-*'
+    scripts:
+      - *checks
+      - name: Build iOS (no signing)
+        script: |
+          flutter build ios --release --no-codesign \
+            --dart-define=HADAQ_API=$HADAQ_API
+      - name: Package unsigned IPA
+        script: |
+          rm -rf Payload && mkdir Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry hadaq-unsigned.ipa Payload
+    artifacts:
+      - hadaq-unsigned.ipa
+      - /tmp/xcodebuild_logs/*.log
+
+  ios-testflight:
+    name: iOS — TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: hadaq-asc
+    environment:
+      <<: *env
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: dev.waal.hadaq
+      vars:
+        HADAQ_API: https://hadaq.waal.dev
+        BUNDLE_ID: dev.waal.hadaq
+        # The app's «Apple ID» number from App Store Connect → App Information.
+        APP_STORE_APPLE_ID: 0000000000
+    scripts:
+      - *checks
+      - name: Signing profiles
+        script: xcode-project use-profiles
+      - name: Build signed IPA
+        script: |
+          # Version name from pubspec (1.0.7); build number one above TestFlight's latest.
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>/dev/null || echo 0)
+          flutter build ipa --release \
+            --build-number=$((LATEST + 1)) \
+            --export-options-plist=/Users/builder/export_options.plist \
+            --dart-define=HADAQ_API=$HADAQ_API
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true

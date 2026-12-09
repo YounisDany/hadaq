@@ -39,13 +39,19 @@ class _Pending {
 }
 
 /// A message waiting for «نعم».
+/// Thrown inside setup when the user presses «الرئيسية» to skip the rest.
+class _SkipSetup implements Exception {
+  const _SkipSetup();
+}
+
 class _Draft {
   final String name, number, text, channel; // channel: 'whatsapp' | 'sms'
   const _Draft(this.name, this.number, this.text, this.channel);
 }
 
 /// Built for Google Play (`--dart-define=PLAY=true`): no SMS permission there.
-const _playBuild = bool.fromEnvironment('PLAY');
+/// Also the iPhone app: no accessibility auto-send on iOS either.
+final _playBuild = const bool.fromEnvironment('PLAY') || NativeBridge.isIOS;
 
 class HadaqController extends ChangeNotifier {
   final voice = VoiceService();
@@ -96,6 +102,8 @@ class HadaqController extends ChangeNotifier {
   _Draft? _afterAutoSend; // message waiting while the user turns auto-send on
   bool _autoSendOffered = false;
   bool _backFromWhatsApp = false;
+  bool _backFromMessages = false;
+  bool _backFromCall = false;
   bool _choosingPlace = false;
   double? _heading; // compass, degrees from north (null if the phone has no compass)
   StreamSubscription<CompassEvent>? _compassSub;
@@ -125,7 +133,10 @@ class HadaqController extends ChangeNotifier {
     // Explain the microphone window by voice before it appears.
     try {
       if (!(await Permission.microphone.status).isGranted && !demoMode) {
-        await voice.speak('أحتاج الميكروفون لأسمعك. اضغط: سماح.');
+        // System windows can't be answered by voice: say so once, then explain each one.
+        await voice.speak(permissionsHint);
+        await voice.speak('هل تسمح لي بتسجيل صوتك حتى أتعرف على كلامك وأفهمه؟ ستظهر نافذة الآن، '
+            'اضغط فيها: أثناء استخدام التطبيق، أو: سماح.');
         await Permission.microphone.request();
       }
     } catch (_) {}
@@ -136,7 +147,7 @@ class HadaqController extends ChangeNotifier {
       if (d == null) return;
       fx.cue(ok ? Cue.saved : Cue.error);
       if (ok) {
-        _afterMessage('أرسلت رسالتك إلى ${d.name} على واتساب.', d.channel);
+        _afterMessage('تم إرسال رسالتك إلى ${d.name} على واتساب بنجاح.', d.channel);
       } else {
         _say('لم أتمكن من ضغط زر الإرسال. الرسالة مكتوبة في واتساب، اضغط إرسال.', phase: Phase.answer);
       }
@@ -173,7 +184,7 @@ class HadaqController extends ChangeNotifier {
       return;
     }
     if (memory.data.shareData == null && backend.enabled) await _askConsent();
-    await _say('$greeting. كيف أساعدك؟ للمساعدة انقر في أي مكان، أو ارفع زر الصوت.', phase: Phase.idle, show: false);
+    await _greetHome();
     if (cfg.maintenance && cfg.maintenanceMessage.isNotEmpty) await voice.speak(cfg.maintenanceMessage);
     final ann = await backend.newAnnouncement();
     if (ann != null) await voice.speak(ann);
@@ -303,18 +314,23 @@ class HadaqController extends ChangeNotifier {
     if (voice.isListening) await voice.cancelListening();
     if (_busy) return;
     await voice.stopSpeaking();
+    if (id == 'exit') return _askExit();
     final (String intro, String command) = switch (id) {
       'see' => ('أرني: أصف لك ما أمامك، وأقرأ النصوص، وأتعرف على العملات والأدوية.', 'ما الذي أمامي'),
       'go' => ('وصّلني: أرشدك إلى المكان الذي تريده.', 'وجهني'),
       'call' => ('كلّمني: أتصل بمن تريد.', 'اتصل'),
-      _ => ('راسلني: أرسل رسالة واتساب لمن تريد.', 'ارسل رسالة واتساب'),
+      _ => ('راسلني: أرسل رسالة نصية أو رسالة واتساب لمن تريد.', ''),
     };
     _busy = true;
     _fromTile = true;
     try {
-      heard = '';
+      _clearCard();
       await _say(intro, phase: Phase.answer, show: false);
-      await handle(command);
+      if (command.isEmpty) {
+        await _message('', 'ask');
+      } else {
+        await handle(command);
+      }
       heard = '';
       notifyListeners();
     } finally {
@@ -327,12 +343,106 @@ class HadaqController extends ChangeNotifier {
   /// Set while a task started from one of the four buttons (no «are you sure?» first).
   bool _fromTile = false;
 
-  /// Didn't understand: asks to repeat; the screen shows only «؟؟؟» (not what was heard).
+  /// Didn't understand: asks to repeat; the screen shows only «؟؟؟» (not what was heard),
+  /// suggests «علّمني», then returns to the main screen.
   Future<void> _notUnderstood() async {
     heard = '';
     answer = '؟؟؟';
     objectLabel = null;
-    await _say('أعد ما قلت، لم أفهمك.', phase: Phase.answer, show: false);
+    suggestions = [];
+    await _say('أعد ما قلت، لم أفهمك. وإن أردت أن أعلّمك ماذا تقول، قل: علّمني.', phase: Phase.answer, show: false);
+    answer = '';
+    phase = Phase.idle;
+    notifyListeners();
+  }
+
+  /// A new request starts on a clean screen: no old answer card or suggestions.
+  void _clearCard() {
+    answer = '';
+    suggestions = [];
+    objectLabel = null;
+    clarifyOptions = [];
+    savedRows = [];
+    heard = '';
+  }
+
+  /// The main screen: a spoken tour of the buttons on the first launches, then a short greeting.
+  Future<void> _greetHome() async {
+    final ios = NativeBridge.isIOS;
+    if (memory.data.homeTours < 3) {
+      await memory.update((d) => d.homeTours++);
+      await _say(
+          '$greeting. هذه الشاشة الرئيسية. المس أي مكان وتحدّث${ios ? '' : '، أو ارفع زر الصوت'}، أو استخدم الأزرار: '
+          'في الأعلى أرني للكاميرا ووصّلني للإرشاد، وفي الوسط كلّمني للاتصال وراسلني للرسائل، '
+          'وفي الأسفل زر الطوارئ على اليمين وزر الخروج على اليسار. '
+          'زر الطوارئ يرسل رسالة استغاثة وموقعك إلى جهة الطوارئ بعد خمس ثوانٍ تستطيع الإلغاء خلالها. '
+          'وإذا نسيت شيئًا قل: علّمني.',
+          phase: Phase.idle,
+          show: false);
+      return;
+    }
+    await _say(
+        '$greeting. كيف أساعدك؟ المس أي مكان وتحدّث، أو قل: علّمني. وللطوارئ زر الطوارئ أسفل الشاشة على اليمين.',
+        phase: Phase.idle,
+        show: false);
+  }
+
+  /// «الرئيسية» button shown during a task: back to the main screen.
+  Future<void> homeButton() async {
+    if (inSetup) return skipSetup();
+    if (voice.isListening) await voice.cancelListening();
+    await voice.stopSpeaking();
+    _busy = false;
+    await voice.speak('الرجوع إلى الشاشة الرئيسية.');
+    if (guiding) _stopGuidance(silent: true);
+    _mapsTarget = null;
+    _pending = null;
+    _results = [];
+    _choosingPlace = false;
+    _clearCard();
+    phase = Phase.idle;
+    notifyListeners();
+  }
+
+  /// «خروج» / «اقفل حدق»: asks, then closes the app (iPhone apps can't close themselves).
+  Future<void> _askExit() async {
+    final ok = await _confirm('هل تريد الخروج من تطبيق حدق؟');
+    if (ok == true) {
+      _clearCard();
+      phase = Phase.idle;
+      notifyListeners();
+      await voice.speak('أنا هنا متى احتجتني. المس الشاشة وتحدّث، وللطوارئ زر الطوارئ.');
+      if (!NativeBridge.isIOS) await SystemNavigator.pop();
+      return;
+    }
+    if (ok == false) {
+      final t = await _listenFor('كيف أساعدك؟');
+      if (t != null) return handle(t);
+    }
+  }
+
+  /// «علّمني …»: short help — the benefit, an example, the next step (3 sentences at most).
+  static const _teach = {
+    'camera': 'الكاميرا عينك الثانية. المس زر أرني أو المس الشاشة وقل: ما هذا؟ أو: صف لي المكان. ثبّت الجوال أمامك بيدين ثابتتين وانتظر نغمة الالتقاط.',
+    'medicine': 'وجّه الجوال نحو علبة الدواء وقل: ما هذا الدواء؟ ثم قل: اذكر تاريخ الانتهاء. ولا تستعمل الدواء قبل سؤال الصيدلي.',
+    'money': 'أمسك الورقة النقدية مسطّحة أمام الكاميرا وقل: كم هذه؟ سأقول الفئة والعملة.',
+    'walk': 'قل: خذني إلى أقرب صيدلية، أو اسم أي مكان، أو المس زر وصّلني. سأخبرك بالاتجاه والمسافة، أو أفتح لك خرائط جوجل. ولا أغني عن العصا البيضاء، فاستعملها دائمًا.',
+    'ride': 'قل: اطلب أوبر إلى وجهتك. سأفتح التطبيق جاهزًا، وأنت تؤكد الطلب في النهاية.',
+    'call': 'قل: اتصل بأمي، أو المس زر كلّمني. سأطلب منك التأكيد قبل الاتصال، وللإلغاء قل: لا.',
+    'message': 'قل: أرسل لأحمد على واتساب، أو المس زر راسلني واختر رسالة نصية أو واتساب، ثم أخبرني بالنص. سأقرؤه عليك وأنتظر قولك: نعم.',
+    'sos': 'عند الخطر المس زر الطوارئ أسفل الشاشة على اليمين، أو قل: النجدة. سأعدّ خمس ثوانٍ بصوت عالٍ ثم أرسل رسالة الاستغاثة وموقعك، وللإلغاء قل: لا.',
+    'memory': 'قل: ناديني باسمك، أو: احفظ هذا المكان باسم البيت. وقل: ماذا تتذكر؟ لأخبرك بما حفظته.',
+    'voice': 'قل: ارفع الصوت، أو: تكلم ببطء، أو: اهتزاز أقوى.',
+  };
+
+  Future<void> _teachMe(String? topic) async {
+    final t = topic == null ? null : _teach[topic];
+    if (t != null) return _say(t, phase: Phase.answer);
+    suggestions = const ['علّمني الكاميرا', 'علّمني المشي', 'علّمني الرسائل'];
+    await _say(
+        'أستطيع أن أعلّمك أي مهمة. قل مثلًا: علّمني الكاميرا، أو الدواء، أو النقود، أو المشي، أو السيارة، '
+        'أو الاتصال، أو الرسائل، أو الطوارئ، أو الذاكرة، أو الصوت.',
+        phase: Phase.answer);
   }
 
   // ================= Gestures =================
@@ -363,9 +473,13 @@ class HadaqController extends ChangeNotifier {
   Future<void> _listenAndHandle() async {
     _busy = true;
     try {
+      _clearCard();
       phase = Phase.listening;
-      heard = '';
       notifyListeners();
+      if (memory.data.listenHints < 3) {
+        await memory.update((d) => d.listenHints++);
+        await voice.speak('تحدّث الآن.');
+      }
       await fx.cue(Cue.listen);
       await Future.delayed(const Duration(milliseconds: 250)); // don't record our own beep
       if (!voice.sttReady) {
@@ -463,7 +577,8 @@ class HadaqController extends ChangeNotifier {
         await memory.update((d) => d.setupDone.clear());
         return runSetup();
       case IntentType.message:
-        return _message(intent.arg ?? '', intent.options.isNotEmpty ? intent.options.first : 'whatsapp',
+        final explicit = RegExp(r'(واتس|whatsapp|نصيه|نصي|sms|عاديه|اس ام اس)').hasMatch(normalizeAr(text));
+        return _message(intent.arg ?? '', explicit && intent.options.isNotEmpty ? intent.options.first : 'ask',
             textOnly: intent.options.contains('textOnly'));
       case IntentType.enableAutoSend:
         return _enableAutoSend();
@@ -484,6 +599,12 @@ class HadaqController extends ChangeNotifier {
         return _offerFinish('أوقفت الإرشاد.');
       case IntentType.question:
         return _question(text);
+      case IntentType.exitApp:
+        return _askExit();
+      case IntentType.teach:
+        return _teachMe(intent.arg);
+      case IntentType.goHome:
+        return homeButton();
       case IntentType.unclear:
         if (intent.options.length == 2) return _clarify(intent.options, intent.settings);
         await fx.cue(Cue.error);
@@ -591,6 +712,8 @@ class HadaqController extends ChangeNotifier {
   Future<void> _vision(String text, {bool reuseImage = false}) async {
     Uint8List? img = reuseImage && _imageFresh ? _lastImage : null;
     if (img == null) {
+      _clearCard();
+      await voice.speak('لا نحفظ صورك ولا صوتك. ثبّت الجوال أمامك.');
       phase = Phase.camera;
       objectLabel = null;
       answer = '';
@@ -613,12 +736,32 @@ class HadaqController extends ChangeNotifier {
     }
     _thinking(keepPhase: Phase.camera);
     try {
-      final r = await _net(assistant.ask(text, imageJpeg: img, history: _history), limit: const Duration(seconds: 25));
+      var r = await _net(assistant.ask(text, imageJpeg: img, history: _history), limit: const Duration(seconds: 25));
+      // A dark, blurry or far photo: say how to fix it and take one more photo by itself.
+      final tip = switch (r.quality) {
+        'dark' => 'الإضاءة ضعيفة. اقترب من الضوء.',
+        'blurry' => 'ثبّت يدك.',
+        'far' => 'قرّب الجوال قليلًا.',
+        'partial' => 'حرّك الجوال قليلًا ليظهر الشيء كاملًا.',
+        _ => null,
+      };
+      if (tip != null && !reuseImage && _visionRetry < 1) {
+        _visionRetry++;
+        fx.stopThinking();
+        await voice.speak('$tip سألتقط صورة جديدة.');
+        await Future.delayed(const Duration(milliseconds: 1200));
+        try {
+          return await _vision(text);
+        } finally {
+          _visionRetry = 0;
+        }
+      }
       _remember(text, r.answer);
       if (r.lang != null) voice.lang = r.lang!;
       objectLabel = r.label;
       if (r.suggestions.isNotEmpty) _pending = _Pending('followup', r.suggestions.first);
       await _reply(r, phase: Phase.camera);
+      await _offerFinish('');
     } on OfflineException {
       _queueOffline(text);
     } on TimeoutException {
@@ -628,6 +771,8 @@ class HadaqController extends ChangeNotifier {
       fx.stopThinking();
     }
   }
+
+  int _visionRetry = 0;
 
   void _remember(String q, String a) {
     _history.add((q, a));
@@ -845,6 +990,14 @@ class HadaqController extends ChangeNotifier {
       _backFromWhatsApp = false;
       return _afterMessage('رجعت من واتساب.', 'whatsapp');
     }
+    if (_backFromMessages) {
+      _backFromMessages = false;
+      return _afterMessage('رجعت من الرسائل.', 'sms');
+    }
+    if (_backFromCall) {
+      _backFromCall = false;
+      return _offerFinish('انتهت المكالمة.');
+    }
     final m = _mapsTarget;
     if (m != null) {
       _mapsTarget = null;
@@ -893,21 +1046,34 @@ class HadaqController extends ChangeNotifier {
 
   /// After a message: «هل تريد إرسال رسالة أخرى؟» yes → again; no → «هل أنهي المهمة؟».
   Future<void> _afterMessage(String done, String channel) async {
-    final more = await _confirm('$done هل تريد إرسال رسالة أخرى؟');
-    if (more == true) return _message('', channel);
-    if (more == false) return _offerFinish('');
+    final finish = await _confirm('$done هل أنهي المهمة وأرجع إلى الشاشة الرئيسية؟');
+    if (finish == true) return _goHome();
+    if (finish != false) return;
+    final more = await _confirm('هل تريد إرسال رسالة أخرى؟');
+    if (more == true) return _message('', 'ask');
+    if (more == false) {
+      final t = await _listenFor('ماذا يمكنني أن أفعل لك؟');
+      if (t != null) return handle(t);
+    }
   }
 
   /// After a location or WhatsApp task: «هل أنهي المهمة؟». Yes → back to the welcome
   /// screen, which asks «كيف أساعدك؟» and listens. No → stays with the task.
   Future<void> _offerFinish(String done) async {
-    final ok = await _confirm('${done.isEmpty ? '' : '$done '}هل أنهي المهمة؟');
-    if (ok == true) return _goHome();
-    if (ok == false) {
-      final t = await _listenFor('بماذا تريد أن أساعدك؟');
+    final a = await _listenFor('${done.isEmpty ? '' : '$done '}هل أنهي المهمة وأرجع إلى الشاشة الرئيسية؟');
+    if (a == null) return;
+    final it = IntentClassifier().classify(a).type;
+    if (it == IntentType.yes || _saysFinishYes(a)) return _goHome();
+    if (it == IntentType.no || it == IntentType.stop) {
+      final t = await _listenFor('ماذا يمكنني أن أفعل لك؟');
       if (t != null) return handle(t);
+      return;
     }
+    return handle(a); // a follow-up («اذكر تاريخ الانتهاء») is just the next request
   }
+
+  static bool _saysFinishYes(String t) =>
+      RegExp(r'(^| )(انهي|انهيها|انهها|انه المهمه|خلاص|كفايه|ارجع)( |$)').hasMatch(normalizeAr(t));
 
   /// Ends whatever was going on and returns to the main screen («انتهت المهمة»).
   /// The user touches the screen when they need something else.
@@ -1310,6 +1476,12 @@ class HadaqController extends ChangeNotifier {
       await Future.delayed(const Duration(milliseconds: 250));
     }
     if (!guiding && !text.startsWith('وصلت')) return;
+    // A turn you can feel in a noisy street: right = two short buzzes, left = one long.
+    if (text.contains('يمين')) {
+      unawaited(fx.buzz([0, 90, 110, 90]));
+    } else if (text.contains('يسار')) {
+      unawaited(fx.buzz([0, 380]));
+    }
     await _say(text, phase: Phase.answer);
   }
 
@@ -1378,6 +1550,19 @@ class HadaqController extends ChangeNotifier {
   /// Asks the essentials by voice and saves them: permissions (precise
   /// location…), name, voice speed, emergency contacts, home. Every question
   /// can be skipped with «تخطَّ»; it runs again with «أعد الإعداد».
+  /// «الرئيسية» on the setup screen: stop asking and go to the main screen.
+  Future<void> skipSetup() async {
+    if (!inSetup) return;
+    _skipSetup = true;
+    await voice.cancelListening();
+    await voice.stopSpeaking();
+  }
+
+  bool _skipSetup = false;
+
+  static const permissionsHint = 'تنبيه: ستظهر نوافذ من نظام الجوال تطلب السماح. هذه النوافذ لا أستطيع التحكم بها بصوتي، '
+      'فالسماح فيها يكون باللمس، ولمرة واحدة فقط، وسأخبرك قبل كل نافذة أين تضغط.';
+
   Future<void> runSetup() async {
     if (inSetup) return;
     inSetup = true;
@@ -1403,6 +1588,7 @@ class HadaqController extends ChangeNotifier {
         await voice.speak('أهلًا بعودتك${known != null ? ' يا $known' : ''}. نكمل الإعداد من حيث توقفنا.');
       }
       if (!done('permissions')) {
+        await voice.speak(permissionsHint);
         await _setupPermissions();
         await mark('permissions');
       }
@@ -1430,25 +1616,12 @@ class HadaqController extends ChangeNotifier {
         await mark('contacts');
       }
 
-      // 6) Home.
-      final homeAns = done('home') || memory.data.places.any((p) => p.name == 'البيت')
-          ? null
-          : await _ask(6, 'هل أنت في بيتك الآن؟');
-      if (homeAns != null && SetupAnswers.isYes(homeAns)) {
-        _setupShow(6, 'أحدد موقع البيت…');
-        final pos = await location.current(wait: const Duration(seconds: 12), goodMeters: 15);
-        if (pos != null) {
-          await memory.update((d) {
-            d.places.removeWhere((x) => normalizeAr(x.name) == normalizeAr('البيت'));
-            d.places.add(Place('البيت', pos.latitude, pos.longitude));
-          });
-          await fx.cue(Cue.saved);
-          await voice.speak('حفظت موقع البيت${pos.accuracy > 30 ? '، لكن دقة الموقع ضعيفة الآن، ويمكنك حفظه لاحقًا بقول: احفظ هذا المكان باسم البيت' : ''}.');
-        } else {
-          await voice.speak('لم أستطع تحديد الموقع. يمكنك لاحقًا أن تقول وأنت في البيت: احفظ هذا المكان باسم البيت.');
-        }
-      } else if (homeAns != null) {
-        await voice.speak('حسنًا. عندما تكون في البيت قل: احفظ هذا المكان باسم البيت.');
+      // 6) Internet: what needs it, and what still works without it.
+      if (!done('internet')) {
+        _setupShow(6, 'خدمات حدق تحتاج اتصالًا بالإنترنت');
+        await voice.speak('تذكير مهم: لتستفيد من خدمات حدق يجب أن يكون جوالك متصلًا بالإنترنت. '
+            'وإذا انقطع الإنترنت تبقى لك الطوارئ والذاكرة.');
+        await mark('internet');
       }
 
       // Done.
@@ -1464,11 +1637,24 @@ class HadaqController extends ChangeNotifier {
       inSetup = false;
       _busy = false;
       await _say(
-        'انتهى الإعداد. المس الشاشة في أي مكان وتحدّث.',
+        'انتهى الإعداد. ولإعادته في أي وقت قل: أعد الإعداد من جديد.',
         phase: Phase.idle,
         show: false,
       );
+      await _greetHome();
+    } on _SkipSetup {
+      // «الرئيسية» during setup: straight to the main screen; the rest can be done later.
+      await memory.update((d) => d.onboarded = true);
+      inSetup = false;
+      _busy = false;
+      heard = '';
+      answer = '';
+      phase = Phase.idle;
+      notifyListeners();
+      await voice.speak('انتقلت إلى الشاشة الرئيسية. ولإكمال الإعداد لاحقًا قل: أعد الإعداد من جديد.');
+      await _greetHome();
     } finally {
+      _skipSetup = false;
       inSetup = false;
       _busy = false;
       if (phase == Phase.setup) {
@@ -1509,8 +1695,10 @@ class HadaqController extends ChangeNotifier {
   /// Speaks [question], listens, and returns the answer — or null if skipped
   /// / nothing heard twice.
   Future<String?> _ask(int step, String question) async {
+    if (_skipSetup) throw const _SkipSetup();
     _setupShow(step, question);
     for (var attempt = 0; attempt < 2; attempt++) {
+      if (_skipSetup) throw const _SkipSetup();
       if (phase == Phase.sos) return null;
       // Ask once; if nothing was heard just say «لم أسمع» and listen again.
       await voice.speak(attempt == 0 ? question : 'لم أسمع.');
@@ -1531,9 +1719,13 @@ class HadaqController extends ChangeNotifier {
     // window; Hadaq asks by voice and opens that window right after «نعم».
     final asks = <(String, Future<bool> Function(), Future<void> Function())>[
       ('هل تسمح لي بموقعك لأرشدك؟', () async => (await Permission.locationWhenInUse.status).isGranted,
-          () async => await location.ensurePermission()),
+          () async {
+            await voice.speak('ستظهر نافذة الموقع. اضغط: أثناء استخدام التطبيق، وهو أول زر تحت الخريطة.');
+            await location.ensurePermission();
+          }),
       ('هل تسمح لي بجهات الاتصال لأتصل وأراسل من تريد؟', () async => (await Permission.contacts.status).isGranted,
           () async => await Permission.contacts.request()),
+      if (!NativeBridge.isIOS) // iPhone: no call permission; iOS confirms each call itself
       ('هل تسمح لي بإجراء المكالمات؟', () async => (await Permission.phone.status).isGranted,
           () async => await Permission.phone.request()),
       if (!_playBuild)
@@ -1546,8 +1738,8 @@ class HadaqController extends ChangeNotifier {
       try {
         if (await granted()) continue;
         final a = await _ask(1, q);
-        if (a == null || SetupAnswers.isNo(a)) continue;
-        await voice.speak('اضغط: سماح.');
+        if (a == null || SetupAnswers.isNo(a)) continue; // «لا»: skip to the next question
+        if (!q.contains('موقعك')) await voice.speak('ستظهر نافذة الآن. اضغط: سماح، أو: أثناء استخدام التطبيق.');
         await request();
       } catch (_) {}
     }
@@ -1592,9 +1784,8 @@ class HadaqController extends ChangeNotifier {
       });
       added++;
       await fx.cue(Cue.saved);
-      final more = await _ask(5, 'أضفت ${pp.name} إلى جهات الطوارئ. هل تريد إضافة شخص آخر؟');
-      if (more == null || !SetupAnswers.isYes(more)) break;
-      q = 'من الشخص الآخر؟ قل اسمه أو رقمه.';
+      await voice.speak('أضفت ${pp.name} إلى جهات الطوارئ.');
+      break; // one emergency contact in setup; more can be added later by voice
     }
   }
 
@@ -1868,15 +2059,31 @@ class HadaqController extends ChangeNotifier {
   /// «ارسل لأحمد واتساب قل له إني في الطريق»: find the contact, get the text
   /// (asks for it if missing), read it back, and send only after «نعم».
   Future<void> _message(String rest, String channel, {bool textOnly = false, bool askFirst = false}) async {
-    if (channel == 'whatsapp' && !_fromTile && (askFirst || (rest.trim().isEmpty && !textOnly))) {
-      final ok = await _confirm('هل تريد إرسال رسالة على واتساب؟');
-      if (ok != true) {
-        if (ok == false) {
-          final t = await _listenFor('بماذا أخدمك؟');
-          if (t != null) return handle(t);
+    if (channel == 'ask' || (askFirst && !_fromTile)) {
+      // «هل تريد إرسال رسالة نصية، أم رسالة على الواتساب؟»
+      String? kind;
+      for (var i = 0; i < 2 && kind == null; i++) {
+        final a = await _listenFor(i == 0
+            ? 'هل تريد إرسال رسالة نصية، أم رسالة على الواتساب؟'
+            : 'قل: رسالة نصية، أو: واتساب.');
+        if (a == null) break;
+        final n = normalizeAr(a);
+        if (RegExp(r'(نصي|عادي|sms|اس ام اس|جوال)').hasMatch(n)) {
+          kind = 'sms';
+        } else if (RegExp(r'(واتس|whatsapp)').hasMatch(n)) {
+          kind = 'whatsapp';
+        } else {
+          final it = IntentClassifier().classify(a).type;
+          if (it == IntentType.no || it == IntentType.stop || _saysFinish(a)) {
+            final t = await _listenFor('بماذا أخدمك؟');
+            if (t != null) return handle(t);
+            return;
+          }
+          if (it == IntentType.yes && channel != 'ask') kind = channel;
         }
-        return;
       }
+      if (kind == null) return await _say('ألغيت الرسالة.', phase: Phase.answer);
+      channel = kind;
     }
     ContactMatch? who;
     var text = textOnly ? rest.trim() : '';
@@ -1939,15 +2146,17 @@ class HadaqController extends ChangeNotifier {
 
   Future<void> _sendDraft(_Draft d) async {
     if (d.channel == 'sms') {
-      final sent = _playBuild ? -1 : await NativeBridge.sendSms([d.number], d.text);
+      final sent = _playBuild && !NativeBridge.isIOS ? -1 : await NativeBridge.sendSms([d.number], d.text);
       if (sent > 0) {
         await fx.cue(Cue.saved);
-        return await _say('أرسلت رسالة نصية إلى ${d.name}.', phase: Phase.answer);
+        return _afterMessage('تم إرسال رسالتك النصية إلى ${d.name} بنجاح.', 'sms');
       }
       // Google Play build (no SMS permission) or sending failed: open Messages with the text ready.
       await _say('أفتح الرسائل والنص جاهز. اضغط إرسال.', phase: Phase.answer);
       if (!await _launch('sms:${d.number}?body=${Uri.encodeComponent(d.text)}')) {
         await _say('تعذّر فتح الرسائل.', phase: Phase.answer);
+      } else {
+        _backFromMessages = true;
       }
       return;
     }
@@ -2128,7 +2337,11 @@ class HadaqController extends ChangeNotifier {
   Future<void> _placeCall(String name, String number) async {
     await _say('أتصل الآن.', phase: Phase.answer);
     final ok = await phone.call(number);
-    if (!ok) await _say('تعذّر الاتصال. تأكد من السماح لحدق بإجراء المكالمات.', phase: Phase.answer);
+    if (!ok) {
+      await _say('تعذّر الاتصال. تأكد من السماح لحدق بإجراء المكالمات.', phase: Phase.answer);
+    } else {
+      _backFromCall = true;
+    }
   }
 
   /// «اتصل بالطوارئ»: the saved emergency contact; «الإسعاف/الشرطة»: the official number.
@@ -2167,6 +2380,7 @@ class HadaqController extends ChangeNotifier {
       fx.stopThinking();
       final contacts = memory.data.emergencyContacts;
       sosTargets = contacts.map((c) => c.name).join(' و');
+      _clearCard();
       phase = Phase.sos;
       sosCount = 5;
       heard = 'النجدة!';
@@ -2204,8 +2418,12 @@ class HadaqController extends ChangeNotifier {
         if (_sosCancelled) return;
         sosCount = i;
         notifyListeners();
-        fx.cue(Cue.thinking);
-        await Future.delayed(const Duration(seconds: 1));
+        // Blind users can't see the numbers: say each one aloud, with a buzz.
+        unawaited(fx.buzz([0, 120]));
+        final t0 = DateTime.now();
+        await voice.speak(const ['', 'واحد', 'اثنان', 'ثلاثة', 'أربعة', 'خمسة'][i], local: true);
+        final left = const Duration(seconds: 1) - DateTime.now().difference(t0);
+        if (left > Duration.zero) await Future.delayed(left);
       }
       if (_sosCancelled) return;
       await voice.cancelListening();
@@ -2248,6 +2466,10 @@ class HadaqController extends ChangeNotifier {
     answer = shown;
     notifyListeners();
     await _say(spoken, phase: Phase.answer);
+    if (contacts.isNotEmpty) {
+      final call = await _confirm('هل أتصل بـ ${contacts.first.name} الآن؟');
+      if (call == true) await _placeCall(contacts.first.name, contacts.first.phone);
+    }
   }
 
   bool _sosWithLocation = true;

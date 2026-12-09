@@ -102,4 +102,21 @@ void main() {
     }
     expect(k('خذني الى أقرب صيدلية لو سمحت').arg, 'صيدلية');
   });
+
+  test('owner scenario: exit, teach me, back to home', () {
+    for (final s in ['اقفل حدق', 'اخرج من التطبيق', 'سكر التطبيق', 'أبي أقفل']) {
+      expect(k(s).type, IntentType.exitApp, reason: s);
+    }
+    expect(k('أنهِ المهمة').type, isNot(IntentType.exitApp));
+    expect(k('علّمني الكاميرا').type, IntentType.teach);
+    expect(k('علّمني الكاميرا').arg, 'camera');
+    expect(k('كيف أستخدم الطوارئ؟').arg, 'sos');
+    expect(k('علمني الرسائل').arg, 'message');
+    final w = k('ماذا أقول؟');
+    expect(w.type, IntentType.teach);
+    expect(w.arg, isNull);
+    expect(k('الرئيسية').type, IntentType.goHome);
+    expect(k('ارجع للرئيسية').type, IntentType.goHome);
+    expect(k('أعد الإعداد من جديد').type, IntentType.setup);
+  });
 }

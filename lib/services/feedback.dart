@@ -41,6 +41,9 @@ class FeedbackService {
     }
   }
 
+  /// A custom vibration (countdown beats, turn signals).
+  Future<void> buzz(List<int> pattern) => _vibrate(pattern);
+
   void _play(String name) {
     _player.stop().then((_) => _player.play(AssetSource('sounds/$name.wav'), volume: 0.7)).catchError((_) {});
   }
